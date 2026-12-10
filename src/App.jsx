@@ -599,6 +599,10 @@ function ModuloMiembros() {
   const [ordenCol, setOrdenCol] = useState("apellidos");
   const [ordenDir, setOrdenDir] = useState("asc");
 
+  // Sets con IDs de miembros que cumplen cada filtro (se cargan vía query directa)
+  const [miembrosConCargo, setMiembrosConCargo] = useState(null);
+  const [miembrosConGrupo, setMiembrosConGrupo] = useState(null);
+
   const cargar = useCallback(async () => {
     setLoading(true);
     try {
@@ -615,13 +619,37 @@ function ModuloMiembros() {
 
   useEffect(() => { cargar(); }, [cargar]);
 
+  // Cuando cambia el filtro de cargo, consultar directo a la tabla miembro_cargos
+  // (más confiable que las relaciones anidadas que PostgREST puede limitar)
+  useEffect(() => {
+    if (!filtroCargo) { setMiembrosConCargo(null); return; }
+    (async () => {
+      try {
+        const rows = await sb.query("miembro_cargos", `?cargo_id=eq.${filtroCargo}&activo=eq.true&select=miembro_id`);
+        setMiembrosConCargo(new Set((rows || []).map(r => r.miembro_id)));
+      } catch { setMiembrosConCargo(new Set()); }
+    })();
+  }, [filtroCargo]);
+
+  // Cuando cambia el filtro de grupo, consultar directo a la tabla miembro_grupos
+  useEffect(() => {
+    if (!filtroGrupo) { setMiembrosConGrupo(null); return; }
+    (async () => {
+      try {
+        const rows = await sb.query("miembro_grupos", `?grupo_id=eq.${filtroGrupo}&activo=eq.true&select=miembro_id`);
+        setMiembrosConGrupo(new Set((rows || []).map(r => r.miembro_id)));
+      } catch { setMiembrosConGrupo(new Set()); }
+    })();
+  }, [filtroGrupo]);
+
   const filtrados = miembros.filter(m => {
     const q = search.toLowerCase();
     const matchSearch = !q || `${m.nombres} ${m.apellidos} ${m.cedula || ""} ${m.celular || ""} ${m.email || ""}`.toLowerCase().includes(q);
     const matchEstado = !filtroEstado || m.estado === filtroEstado;
     const matchTemplo = !filtroTemplo || m.templo_id === filtroTemplo;
-    const matchCargo = !filtroCargo || m.miembro_cargos?.some(mc => mc.activo && mc.cargos?.id === filtroCargo);
-    const matchGrupo = !filtroGrupo || m.miembro_grupos?.some(mg => mg.activo && mg.grupos?.id === filtroGrupo);
+    // Usar los Sets resueltos por consulta directa (más confiable que relaciones anidadas)
+    const matchCargo = !filtroCargo || (miembrosConCargo && miembrosConCargo.has(m.id));
+    const matchGrupo = !filtroGrupo || (miembrosConGrupo && miembrosConGrupo.has(m.id));
     return matchSearch && matchEstado && matchTemplo && matchCargo && matchGrupo;
   }).sort((a, b) => {
     const dir = ordenDir === "asc" ? 1 : -1;
