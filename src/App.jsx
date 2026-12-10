@@ -164,7 +164,13 @@ const isBirthdayToday = (dob) => {
 };
 const ESTADO_COLORS = { presente: "#10B981", ausente: "#EF4444", justificado: "#F59E0B", tarde: "#3B82F6" };
 const PIE_COLORS = ["#178CC7","#17A57A","#D85A30","#8B5CF6","#F59E0B","#EF4444"];
-const PERMS = { superadmin: ["todo"], admin: ["miembros","asistencia","reportes","config"], secretario: ["miembros","asistencia","reportes"], lector: ["reportes"] };
+const PERMS = {
+  superadmin: ["todo"],
+  admin: ["miembros","asistencia","reportes","config"],
+  secretario: ["miembros","asistencia","reportes"],
+  lector: ["reportes"],
+  "público": ["reportes"], // Acceso público sin login: solo lectura de reportes
+};
 const canDo = (usuario, perm) => {
   if (!usuario) return false;
   const rol = usuario.roles_sistema?.nombre;
@@ -287,7 +293,7 @@ function Avatar({ foto, nombre, size = 36 }) {
 // ─────────────────────────────────────────────────────────────
 // LOGIN
 // ─────────────────────────────────────────────────────────────
-function LoginPage({ onLogin }) {
+function LoginPage({ onLogin, onPublicAccess }) {
   const [email, setEmail] = useState(""), [pass, setPass] = useState("");
   const [loading, setLoading] = useState(false), [error, setError] = useState("");
   const [modo, setModo] = useState("login"); // "login" | "recuperar"
@@ -364,7 +370,31 @@ function LoginPage({ onLogin }) {
           </form>
         )}
 
-        <p style={{ textAlign: "center", fontSize: 12, color: "var(--text-muted)", marginTop: 24, marginBottom: 0 }}>¿Sin acceso? Contacta al administrador</p>
+        <p style={{ textAlign: "center", fontSize: 12, color: "var(--text-muted)", marginTop: 24, marginBottom: 12 }}>¿Sin acceso? Contacta al administrador</p>
+
+        {/* Acceso público a Reportes y Estadísticas */}
+        {modo === "login" && onPublicAccess && (
+          <div style={{ paddingTop: 16, borderTop: "0.5px dashed var(--border)" }}>
+            <button
+              type="button"
+              onClick={onPublicAccess}
+              style={{
+                width: "100%", padding: "10px 14px",
+                background: "transparent",
+                border: "0.5px solid var(--border-strong)",
+                borderRadius: 8,
+                cursor: "pointer",
+                fontSize: 13,
+                color: "var(--text-secondary)",
+                fontFamily: "var(--font-sans)",
+                display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
+              }}
+            >
+              <i className="ti ti-chart-bar" style={{ fontSize: 16 }} />
+              Ver Reportes y Estadísticas sin iniciar sesión
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -430,9 +460,9 @@ function Sidebar({ active, onChange, usuario, onLogout, isMobile, isOpen, onClos
           <div style={{ fontSize: 13, fontWeight: 500, color: "var(--text-primary)" }}>{usuario?.nombre}</div>
           <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{rol}</div>
         </div>
-        <button onClick={onLogout} style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", padding: "10px 12px", borderRadius: 8, border: "none", cursor: "pointer", fontSize: 13, background: "transparent", color: "var(--text-muted)", fontFamily: "var(--font-sans)" }}>
-          <i className="ti ti-logout" style={{ fontSize: 15 }} aria-hidden />
-          Cerrar sesión
+        <button onClick={onLogout} style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", padding: "10px 12px", borderRadius: 8, border: "none", cursor: "pointer", fontSize: 13, background: "transparent", color: usuario?._publico ? "var(--text-accent)" : "var(--text-muted)", fontFamily: "var(--font-sans)", fontWeight: usuario?._publico ? 500 : 400 }}>
+          <i className={`ti ti-${usuario?._publico ? "login" : "logout"}`} style={{ fontSize: 15 }} aria-hidden />
+          {usuario?._publico ? "Iniciar sesión" : "Cerrar sesión"}
         </button>
       </div>
     </div>
@@ -5920,8 +5950,25 @@ export default function App() {
     }
   }, []);
 
-  const handleLogout = async () => { await sb.signOut(); setUsuario(null); setPage("dashboard"); };
+  const handleLogout = async () => {
+    // Si es usuario público, solo lo saco del modo público sin tocar sesión
+    if (usuario?._publico) { setUsuario(null); setPage("reportes"); return; }
+    await sb.signOut(); setUsuario(null); setPage("dashboard");
+  };
   const handlePageChange = (p) => { setPage(p); setMenuOpen(false); };
+
+  // Activar modo público (sin login): usuario mock con rol "lector" limitado a Reportes/Estadísticas/Historial
+  const handlePublicAccess = () => {
+    setUsuario({
+      _publico: true,
+      nombre: "Visitante",
+      email: null,
+      activo: true,
+      roles_sistema: { nombre: "público", descripcion: "Acceso público solo lectura" },
+      templos: null,
+    });
+    setPage("reportes");
+  };
 
   if (checkingSession) return (
     <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -5931,7 +5978,7 @@ export default function App() {
 
   if (!usuario) return (
     <AppCtx.Provider value={{ usuario: null, toast, isOnline }}>
-      <LoginPage onLogin={setUsuario} />
+      <LoginPage onLogin={setUsuario} onPublicAccess={handlePublicAccess} />
       {toastData && <Toast key={toastData.key} msg={toastData.msg} type={toastData.type} onClose={() => setToastData(null)} />}
     </AppCtx.Provider>
   );
