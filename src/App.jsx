@@ -1656,6 +1656,9 @@ function ModuloReportes() {
     cargo_id: "",
     grupo_id: "",
   });
+  // Sets de miembros por cargo/grupo (via consulta directa a tablas de relación)
+  const [idsCargoRep, setIdsCargoRep] = useState(null);
+  const [idsGrupoRep, setIdsGrupoRep] = useState(null);
 
   useEffect(() => {
     (async () => {
@@ -1778,7 +1781,44 @@ function ModuloReportes() {
   };
 
   // Al cambiar cualquier filtro, limpiar los datos para evitar confusión (el usuario debe clickear "Generar" de nuevo)
-  const setF = (k, v) => { setFiltros(f => ({ ...f, [k]: v })); setDatos(null); };
+  const setF = (k, v) => {
+    setFiltros(f => {
+      const nuevo = { ...f, [k]: v };
+      // Si cambia cargo o grupo, limpiar la selección de miembro (puede no cumplir ya el filtro)
+      if (k === "cargo_id" || k === "grupo_id") nuevo.miembro_id = "";
+      return nuevo;
+    });
+    setDatos(null);
+  };
+
+  // Al cambiar filtros.cargo_id: consultar directo a miembro_cargos
+  useEffect(() => {
+    if (!filtros.cargo_id) { setIdsCargoRep(null); return; }
+    (async () => {
+      try {
+        const rows = await sb.query("miembro_cargos", `?cargo_id=eq.${filtros.cargo_id}&activo=eq.true&select=miembro_id`);
+        setIdsCargoRep(new Set((rows || []).map(r => r.miembro_id)));
+      } catch { setIdsCargoRep(new Set()); }
+    })();
+  }, [filtros.cargo_id]);
+
+  // Al cambiar filtros.grupo_id: lo mismo
+  useEffect(() => {
+    if (!filtros.grupo_id) { setIdsGrupoRep(null); return; }
+    (async () => {
+      try {
+        const rows = await sb.query("miembro_grupos", `?grupo_id=eq.${filtros.grupo_id}&activo=eq.true&select=miembro_id`);
+        setIdsGrupoRep(new Set((rows || []).map(r => r.miembro_id)));
+      } catch { setIdsGrupoRep(new Set()); }
+    })();
+  }, [filtros.grupo_id]);
+
+  // Dropdown de miembros filtrado por cargo/grupo (para analizar por miembro específico)
+  const miembrosParaDropdownRep = miembros.filter(m => {
+    if (idsCargoRep && !idsCargoRep.has(m.id)) return false;
+    if (idsGrupoRep && !idsGrupoRep.has(m.id)) return false;
+    return true;
+  });
   const isMobile = useIsMobile();
 
   return (
@@ -1805,9 +1845,9 @@ function ModuloReportes() {
             <option value="">Todos los grupos</option>
             {gruposList.map(g => <option key={g.id} value={g.id}>{g.nombre}</option>)}
           </Sel>
-          <Sel label="Miembro" value={filtros.miembro_id} onChange={e => setF("miembro_id", e.target.value)}>
-            <option value="">Todos los miembros</option>
-            {miembros.map(m => <option key={m.id} value={m.id}>{m.apellidos}, {m.nombres}</option>)}
+          <Sel label={`Miembro${(filtros.cargo_id || filtros.grupo_id) ? ` (${miembrosParaDropdownRep.length} del filtro)` : ""}`} value={filtros.miembro_id} onChange={e => setF("miembro_id", e.target.value)}>
+            <option value="">{(filtros.cargo_id || filtros.grupo_id) ? `Todos los miembros del filtro (${miembrosParaDropdownRep.length})` : "Todos los miembros"}</option>
+            {miembrosParaDropdownRep.map(m => <option key={m.id} value={m.id}>{m.apellidos}, {m.nombres}</option>)}
           </Sel>
           <div style={{ display: "flex", gap: 6, alignItems: "flex-end", marginBottom: 14 }}>
             <Btn variant="primary" icon="search" loading={loading} onClick={generarReporte} style={{ flex: 1, justifyContent: "center" }}>
@@ -2589,6 +2629,9 @@ function ModuloEstadisticasTareas() {
   const [miembrosFull, setMiembrosFull] = useState([]);
   const [cargosList, setCargosList] = useState([]);
   const [gruposList, setGruposList] = useState([]);
+  // Sets de miembros que cumplen cada filtro (via consulta directa a tablas de relación)
+  const [idsCargo, setIdsCargo] = useState(null);
+  const [idsGrupo, setIdsGrupo] = useState(null);
 
   useEffect(() => {
     // Cargamos miembros completos (con sus cargos y grupos) para filtrar en memoria
@@ -2603,6 +2646,38 @@ function ModuloEstadisticasTareas() {
       setGruposList(gs || []);
     }).catch(() => {});
   }, []);
+
+  // Al cambiar filtroCargo: consultar directo a miembro_cargos y filtrar el dropdown de miembros
+  useEffect(() => {
+    if (!filtroCargo) { setIdsCargo(null); return; }
+    (async () => {
+      try {
+        const rows = await sb.query("miembro_cargos", `?cargo_id=eq.${filtroCargo}&activo=eq.true&select=miembro_id`);
+        setIdsCargo(new Set((rows || []).map(r => r.miembro_id)));
+      } catch { setIdsCargo(new Set()); }
+    })();
+    // Si el miembro seleccionado ya no cumple el filtro, limpiarlo
+    setFiltroMiembro("");
+  }, [filtroCargo]);
+
+  // Al cambiar filtroGrupo: lo mismo
+  useEffect(() => {
+    if (!filtroGrupo) { setIdsGrupo(null); return; }
+    (async () => {
+      try {
+        const rows = await sb.query("miembro_grupos", `?grupo_id=eq.${filtroGrupo}&activo=eq.true&select=miembro_id`);
+        setIdsGrupo(new Set((rows || []).map(r => r.miembro_id)));
+      } catch { setIdsGrupo(new Set()); }
+    })();
+    setFiltroMiembro("");
+  }, [filtroGrupo]);
+
+  // Dropdown de miembros filtrado por cargo/grupo (para analizar por miembro específico)
+  const miembrosParaDropdown = miembros.filter(m => {
+    if (idsCargo && !idsCargo.has(m.id)) return false;
+    if (idsGrupo && !idsGrupo.has(m.id)) return false;
+    return true;
+  });
 
   const COLORES_ESTADO = { pendiente: "#F59E0B", en_progreso: "#3B82F6", completada: "#10B981", cancelada: "#EF4444" };
   const COLORES_PRIO = { alta: "#EF4444", media: "#F59E0B", baja: "#10B981" };
@@ -2741,10 +2816,12 @@ function ModuloEstadisticasTareas() {
           </select>
         </div>
         <div style={{ minWidth: 200 }}>
-          <label style={{ display: "block", fontSize: 12, color: "var(--text-muted)", marginBottom: 4 }}>Miembro</label>
+          <label style={{ display: "block", fontSize: 12, color: "var(--text-muted)", marginBottom: 4 }}>
+            Miembro {(filtroCargo || filtroGrupo) && <span style={{ color: "var(--text-accent)", fontSize: 11 }}>({miembrosParaDropdown.length} del filtro)</span>}
+          </label>
           <select value={filtroMiembro} onChange={e => setFiltroMiembro(e.target.value)} style={{ width: "100%", boxSizing: "border-box" }}>
-            <option value="">Todos los miembros</option>
-            {miembros.map(m => <option key={m.id} value={m.id}>{m.apellidos}, {m.nombres}</option>)}
+            <option value="">{(filtroCargo || filtroGrupo) ? `Todos los miembros del filtro (${miembrosParaDropdown.length})` : "Todos los miembros"}</option>
+            {miembrosParaDropdown.map(m => <option key={m.id} value={m.id}>{m.apellidos}, {m.nombres}</option>)}
           </select>
         </div>
         <Btn icon="refresh" variant="primary" small onClick={cargar} loading={loading}>Actualizar</Btn>
