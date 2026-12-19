@@ -1210,6 +1210,76 @@ function ModalMiembro({ mode, data, templos, cargos, grupos, onClose, onSaved })
 // ─────────────────────────────────────────────────────────────
 // MÓDULO ASISTENCIA
 // ─────────────────────────────────────────────────────────────
+// ─────────────────────────────────────────────────────────────
+// Dropdown multi-select con checkboxes (varios valores a la vez)
+// ─────────────────────────────────────────────────────────────
+function MultiCheckSelect({ label, placeholder, options, selected, onChange }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    const onDoc = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, []);
+
+  const toggle = (id) => {
+    const nuevo = (selected || []).includes(id)
+      ? selected.filter(x => x !== id)
+      : [...(selected || []), id];
+    onChange(nuevo);
+  };
+  const seleccionarTodos = () => onChange(options.map(o => o.id));
+  const limpiar = () => onChange([]);
+
+  const seleccionados = options.filter(o => (selected || []).includes(o.id));
+  const resumen = seleccionados.length === 0
+    ? placeholder
+    : seleccionados.length === 1
+      ? seleccionados[0].nombre
+      : `${seleccionados.length} seleccionados`;
+
+  return (
+    <div style={{ marginBottom: 14 }} ref={ref}>
+      {label && <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 4 }}>{label}</label>}
+      <div style={{ position: "relative" }}>
+        <button type="button" onClick={() => setOpen(v => !v)} style={{
+          width: "100%", textAlign: "left", padding: "8px 12px",
+          background: "var(--surface-2)", border: "0.5px solid var(--border)",
+          borderRadius: 8, cursor: "pointer", fontSize: 14,
+          color: seleccionados.length === 0 ? "var(--text-muted)" : "var(--text-primary)",
+          fontFamily: "var(--font-sans)", display: "flex", justifyContent: "space-between", alignItems: "center",
+        }}>
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>{resumen}</span>
+          <i className={`ti ti-chevron-${open ? "up" : "down"}`} style={{ fontSize: 16, color: "var(--text-muted)" }} />
+        </button>
+        {open && (
+          <div style={{
+            position: "absolute", top: "calc(100% + 4px)", left: 0, right: 0, zIndex: 50,
+            background: "var(--surface-2)", border: "0.5px solid var(--border)", borderRadius: 8,
+            boxShadow: "0 8px 24px rgba(0,0,0,0.15)", maxHeight: 280, overflowY: "auto",
+          }}>
+            <div style={{ display: "flex", gap: 4, padding: "6px 8px", borderBottom: "0.5px solid var(--border)", background: "var(--surface-1)", position: "sticky", top: 0 }}>
+              <button type="button" onClick={seleccionarTodos} style={{ fontSize: 11, padding: "3px 8px", background: "transparent", border: "0.5px solid var(--border-strong)", borderRadius: 4, cursor: "pointer", color: "var(--text-primary)", fontFamily: "var(--font-sans)" }}>Todos</button>
+              <button type="button" onClick={limpiar} style={{ fontSize: 11, padding: "3px 8px", background: "transparent", border: "0.5px solid var(--border-strong)", borderRadius: 4, cursor: "pointer", color: "var(--text-primary)", fontFamily: "var(--font-sans)" }}>Ninguno</button>
+            </div>
+            {options.length === 0 ? (
+              <div style={{ padding: 12, fontSize: 12, color: "var(--text-muted)", textAlign: "center" }}>Sin opciones</div>
+            ) : options.map(o => (
+              <label key={o.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", cursor: "pointer", fontSize: 13, color: "var(--text-primary)" }}
+                onMouseEnter={e => e.currentTarget.style.background = "var(--surface-1)"}
+                onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
+                <input type="checkbox" checked={(selected || []).includes(o.id)} onChange={() => toggle(o.id)} style={{ width: 14, height: 14, cursor: "pointer" }} />
+                {o.nombre}
+              </label>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ModuloAsistencia() {
   const { usuario, toast } = useApp();
   const [templos, setTemplos] = useState([]);
@@ -1234,8 +1304,8 @@ function ModuloAsistencia() {
   const [filtroTemplo, setFiltroTemplo] = useState("");
   const [filtroFecha, setFiltroFecha] = useState(today());
   const [filtroTipoReunion, setFiltroTipoReunion] = useState("");
-  const [filtroCargo, setFiltroCargo] = useState("");
-  const [filtroGrupo, setFiltroGrupo] = useState("");
+  const [filtroCargo, setFiltroCargo] = useState([]); // array de cargo_ids (multi-select)
+  const [filtroGrupo, setFiltroGrupo] = useState([]); // array de grupo_ids (multi-select)
   const [cargos, setCargos] = useState([]);
   const [grupos, setGrupos] = useState([]);
   const [reunionActiva, setReunionActiva] = useState(null);
@@ -1337,15 +1407,17 @@ function ModuloAsistencia() {
         : `?select=id,nombres,apellidos,foto_url,estado,templos(nombre),miembro_cargos(cargo_id,activo),miembro_grupos(grupo_id,activo)&estado=neq.retirado&order=apellidos.asc`;
       const ms = await sb.query("miembros", qMiembros);
 
-      // Filtrar por cargo/grupo si aplica
+      // Filtrar por cargo/grupo si aplica (multi-select: cumple si tiene al menos uno de los seleccionados)
       const msFiltrados = ms.filter(m => {
-        if (filtroCargo) {
-          const tieneC = (m.miembro_cargos || []).some(mc => mc.activo && mc.cargo_id === filtroCargo);
-          if (!tieneC) return false;
+        if (filtroCargo && filtroCargo.length > 0) {
+          const cargosDelMiembro = new Set((m.miembro_cargos || []).filter(mc => mc.activo).map(mc => mc.cargo_id));
+          const tieneAlguno = filtroCargo.some(cid => cargosDelMiembro.has(cid));
+          if (!tieneAlguno) return false;
         }
-        if (filtroGrupo) {
-          const tieneG = (m.miembro_grupos || []).some(mg => mg.activo && mg.grupo_id === filtroGrupo);
-          if (!tieneG) return false;
+        if (filtroGrupo && filtroGrupo.length > 0) {
+          const gruposDelMiembro = new Set((m.miembro_grupos || []).filter(mg => mg.activo).map(mg => mg.grupo_id));
+          const tieneAlguno = filtroGrupo.some(gid => gruposDelMiembro.has(gid));
+          if (!tieneAlguno) return false;
         }
         return true;
       });
@@ -1603,14 +1675,20 @@ function ModuloAsistencia() {
               {tiposReunion.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
             </Sel>
             {!isMobile && <div />}
-            <Sel label="Filtrar por cargo (opcional)" value={filtroCargo} onChange={e => setFiltroCargo(e.target.value)}>
-              <option value="">Todos los cargos</option>
-              {cargos.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
-            </Sel>
-            <Sel label="Filtrar por grupo (opcional)" value={filtroGrupo} onChange={e => setFiltroGrupo(e.target.value)}>
-              <option value="">Todos los grupos</option>
-              {grupos.map(g => <option key={g.id} value={g.id}>{g.nombre}</option>)}
-            </Sel>
+            <MultiCheckSelect
+              label="Filtrar por cargos (opcional)"
+              placeholder="Todos los cargos"
+              options={cargos}
+              selected={filtroCargo}
+              onChange={setFiltroCargo}
+            />
+            <MultiCheckSelect
+              label="Filtrar por grupos (opcional)"
+              placeholder="Todos los grupos"
+              options={grupos}
+              selected={filtroGrupo}
+              onChange={setFiltroGrupo}
+            />
           </div>
           <div style={{ marginTop: 8 }}>
             <Btn variant="primary" icon="clipboard-check" loading={loading} onClick={abrirSesion}>
