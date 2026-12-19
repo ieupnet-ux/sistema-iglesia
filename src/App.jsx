@@ -377,7 +377,26 @@ function LoginPage({ onLogin, onPublicAccess }) {
           <div style={{ paddingTop: 16, borderTop: "0.5px dashed var(--border)" }}>
             <button
               type="button"
-              onClick={onPublicAccess}
+              onClick={() => onPublicAccess("reportes")}
+              style={{
+                width: "100%", padding: "10px 14px",
+                background: "transparent",
+                border: "0.5px solid var(--border-strong)",
+                borderRadius: 8,
+                cursor: "pointer",
+                fontSize: 13,
+                color: "var(--text-secondary)",
+                fontFamily: "var(--font-sans)",
+                display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
+                marginBottom: 8,
+              }}
+            >
+              <i className="ti ti-chart-bar" style={{ fontSize: 16 }} />
+              Ver Reportes sin iniciar sesión
+            </button>
+            <button
+              type="button"
+              onClick={() => onPublicAccess("estadisticas_tareas")}
               style={{
                 width: "100%", padding: "10px 14px",
                 background: "transparent",
@@ -390,9 +409,13 @@ function LoginPage({ onLogin, onPublicAccess }) {
                 display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
               }}
             >
-              <i className="ti ti-chart-bar" style={{ fontSize: 16 }} />
-              Ver Reportes y Estadísticas sin iniciar sesión
+              <i className="ti ti-chart-dots-3" style={{ fontSize: 16 }} />
+              Ver Estadísticas de Tareas sin iniciar sesión
             </button>
+            <div style={{ marginTop: 10, fontSize: 10, color: "var(--text-muted)", textAlign: "center", lineHeight: 1.6 }}>
+              💡 URLs para compartir:<br />
+              <code style={{ fontSize: 10 }}>?publico=reportes</code> · <code style={{ fontSize: 10 }}>?publico=estadisticas</code>
+            </div>
           </div>
         )}
       </div>
@@ -2207,12 +2230,14 @@ function ModuloHistorial() {
   const [miembroSel, setMiembroSel] = useState(null);
   const [buscando, setBuscando] = useState(false);
 
-  // Filtros de miembros (cargos / grupos)
+  // Filtros de miembros (cargos / grupos / templo)
   const [filtroCargoBusq, setFiltroCargoBusq] = useState("");
   const [filtroGrupoBusq, setFiltroGrupoBusq] = useState("");
+  const [filtroTemploBusq, setFiltroTemploBusq] = useState("");
   const [cargosList, setCargosList] = useState([]);
   const [gruposList, setGruposList] = useState([]);
-  const [listaFiltrada, setListaFiltrada] = useState([]); // Miembros que matchean el cargo/grupo
+  const [templosList, setTemplosList] = useState([]);
+  const [listaFiltrada, setListaFiltrada] = useState([]); // Miembros que matchean el cargo/grupo/templo
   const [cargandoLista, setCargandoLista] = useState(false);
 
   // Filtros del historial
@@ -2234,17 +2259,18 @@ function ModuloHistorial() {
     sb.query("tipos_reunion", "?activo=eq.true&order=nombre").then(setTiposReunion).catch(() => {});
     sb.query("cargos", "?activo=eq.true&order=nombre&select=id,nombre").then(setCargosList).catch(() => {});
     sb.query("grupos", "?activo=eq.true&order=nombre&select=id,nombre").then(setGruposList).catch(() => {});
+    sb.query("templos", "?activo=eq.true&order=nombre&select=id,nombre").then(setTemplosList).catch(() => {});
   }, []);
 
-  // Cuando se selecciona cargo o grupo: traer lista de miembros que cumplen
+  // Cuando se selecciona cargo/grupo/templo: traer lista de miembros que cumplen
   useEffect(() => {
-    if (!filtroCargoBusq && !filtroGrupoBusq) { setListaFiltrada([]); return; }
+    if (!filtroCargoBusq && !filtroGrupoBusq && !filtroTemploBusq) { setListaFiltrada([]); return; }
     (async () => {
       setCargandoLista(true);
       try {
-        const ms = await sb.query("miembros",
-          `?estado=neq.retirado&select=id,nombres,apellidos,foto_url,estado,templos(nombre),miembro_cargos(activo,cargo_id,cargos(nombre)),miembro_grupos(activo,grupo_id,grupos(nombre))&order=apellidos.asc`
-        );
+        let q = "?estado=neq.retirado&select=id,nombres,apellidos,foto_url,estado,templo_id,templos(nombre),miembro_cargos(activo,cargo_id,cargos(nombre)),miembro_grupos(activo,grupo_id,grupos(nombre))&order=apellidos.asc";
+        if (filtroTemploBusq) q += `&templo_id=eq.${filtroTemploBusq}`;
+        const ms = await sb.query("miembros", q);
         const filtrados = ms.filter(m => {
           const okCargo = !filtroCargoBusq || (m.miembro_cargos || []).some(mc => mc.activo && mc.cargo_id === filtroCargoBusq);
           const okGrupo = !filtroGrupoBusq || (m.miembro_grupos || []).some(mg => mg.activo && mg.grupo_id === filtroGrupoBusq);
@@ -2254,18 +2280,18 @@ function ModuloHistorial() {
       } catch { setListaFiltrada([]); }
       finally { setCargandoLista(false); }
     })();
-  }, [filtroCargoBusq, filtroGrupoBusq]);
+  }, [filtroCargoBusq, filtroGrupoBusq, filtroTemploBusq]);
 
-  // Buscar miembros mientras escribe (respeta filtros de cargo y grupo)
+  // Buscar miembros mientras escribe (respeta filtros de cargo/grupo/templo)
   useEffect(() => {
     if (busqueda.length < 2) { setSugerencias([]); return; }
     const t = setTimeout(async () => {
       setBuscando(true);
       try {
         const q = busqueda.toLowerCase();
-        const ms = await sb.query("miembros",
-          `?or=(nombres.ilike.*${encodeURIComponent(q)}*,apellidos.ilike.*${encodeURIComponent(q)}*,cedula.ilike.*${encodeURIComponent(q)}*)&select=id,nombres,apellidos,foto_url,estado,templos(nombre),miembro_cargos(activo,cargo_id,cargos(nombre)),miembro_grupos(activo,grupo_id,grupos(nombre))&order=apellidos.asc&limit=20`
-        );
+        let qry = `?or=(nombres.ilike.*${encodeURIComponent(q)}*,apellidos.ilike.*${encodeURIComponent(q)}*,cedula.ilike.*${encodeURIComponent(q)}*)&select=id,nombres,apellidos,foto_url,estado,templo_id,templos(nombre),miembro_cargos(activo,cargo_id,cargos(nombre)),miembro_grupos(activo,grupo_id,grupos(nombre))&order=apellidos.asc&limit=20`;
+        if (filtroTemploBusq) qry += `&templo_id=eq.${filtroTemploBusq}`;
+        const ms = await sb.query("miembros", qry);
         // Aplicar filtro de cargo/grupo en memoria
         const filtrados = ms.filter(m => {
           const okCargo = !filtroCargoBusq || (m.miembro_cargos || []).some(mc => mc.activo && mc.cargo_id === filtroCargoBusq);
@@ -2277,7 +2303,7 @@ function ModuloHistorial() {
       finally { setBuscando(false); }
     }, 350);
     return () => clearTimeout(t);
-  }, [busqueda, filtroCargoBusq, filtroGrupoBusq]);
+  }, [busqueda, filtroCargoBusq, filtroGrupoBusq, filtroTemploBusq]);
 
   const seleccionarMiembro = (m) => {
     setMiembroSel(m);
@@ -2377,8 +2403,15 @@ function ModuloHistorial() {
     <div>
       <SectionHeader title="Historial de asistencia individual" icon="user-search" role="warning" />
 
-      {/* Filtros de cargo y grupo */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, maxWidth: 640, marginBottom: 12 }}>
+      {/* Filtros de templo, cargo y grupo */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, maxWidth: 960, marginBottom: 12 }}>
+        <div>
+          <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Filtrar por templo</label>
+          <select value={filtroTemploBusq} onChange={e => setFiltroTemploBusq(e.target.value)} style={{ width: "100%", boxSizing: "border-box" }}>
+            <option value="">Todos los templos</option>
+            {templosList.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
+          </select>
+        </div>
         <div>
           <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginBottom: 6 }}>Filtrar por cargo</label>
           <select value={filtroCargoBusq} onChange={e => setFiltroCargoBusq(e.target.value)} style={{ width: "100%", boxSizing: "border-box" }}>
@@ -2404,7 +2437,7 @@ function ModuloHistorial() {
           <input
             value={busqueda}
             onChange={e => { setBusqueda(e.target.value); setMiembroSel(null); }}
-            placeholder={filtroCargoBusq || filtroGrupoBusq ? "Escribe para refinar, o elegí de la lista abajo..." : "Escribe al menos 2 caracteres..."}
+            placeholder={filtroCargoBusq || filtroGrupoBusq || filtroTemploBusq ? "Escribe para refinar, o elegí de la lista abajo..." : "Escribe al menos 2 caracteres..."}
             style={{ width: "100%", boxSizing: "border-box", paddingRight: 36 }}
           />
           <i className={`ti ti-${buscando ? "loader-2" : "search"}`} style={{ position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)", fontSize: 16, pointerEvents: "none" }} />
@@ -2427,15 +2460,15 @@ function ModuloHistorial() {
         )}
       </div>
 
-      {/* Lista de miembros filtrados por cargo/grupo (cuando no hay búsqueda activa) */}
-      {(filtroCargoBusq || filtroGrupoBusq) && busqueda.length < 2 && (
+      {/* Lista de miembros filtrados por cargo/grupo/templo (cuando no hay búsqueda activa) */}
+      {(filtroCargoBusq || filtroGrupoBusq || filtroTemploBusq) && busqueda.length < 2 && (
         <div style={{ maxWidth: 640, marginBottom: 24, background: "var(--surface-2)", border: "0.5px solid var(--border)", borderRadius: 10, overflow: "hidden" }}>
           <div style={{ padding: "10px 14px", borderBottom: "0.5px solid var(--border)", fontSize: 12, color: "var(--text-secondary)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <span>
               <i className="ti ti-filter" style={{ marginRight: 6 }} />
               <strong>{listaFiltrada.length}</strong> miembro(s) con el filtro aplicado — click para ver historial
             </span>
-            <button onClick={() => { setFiltroCargoBusq(""); setFiltroGrupoBusq(""); }} style={{ background: "transparent", border: "none", cursor: "pointer", color: "var(--text-accent)", fontSize: 12, fontFamily: "var(--font-sans)" }}>
+            <button onClick={() => { setFiltroCargoBusq(""); setFiltroGrupoBusq(""); setFiltroTemploBusq(""); }} style={{ background: "transparent", border: "none", cursor: "pointer", color: "var(--text-accent)", fontSize: 12, fontFamily: "var(--font-sans)" }}>
               <i className="ti ti-x" /> Limpiar
             </button>
           </div>
@@ -5938,7 +5971,34 @@ export default function App() {
     return () => { window.removeEventListener("online", goOnline); window.removeEventListener("offline", goOffline); };
   }, []);
 
+  // Activar modo público (sin login): usuario mock con rol "público" limitado a Reportes/Estadísticas
+  const handlePublicAccess = useCallback((paginaInicial) => {
+    setUsuario({
+      _publico: true,
+      nombre: "Visitante",
+      email: null,
+      activo: true,
+      roles_sistema: { nombre: "público", descripcion: "Acceso público solo lectura" },
+      templos: null,
+    });
+    setPage(paginaInicial || "reportes");
+  }, []);
+
   useEffect(() => {
+    // Detectar query params para acceso público directo por URL
+    // URLs soportadas:
+    //   ?publico=1              → entra a Reportes
+    //   ?publico=reportes       → entra a Reportes
+    //   ?publico=estadisticas   → entra a Estadísticas de Tareas
+    const params = new URLSearchParams(window.location.search);
+    const publico = params.get("publico");
+    if (publico) {
+      const paginaMap = { "1": "reportes", "reportes": "reportes", "estadisticas": "estadisticas_tareas", "estadisticas_tareas": "estadisticas_tareas" };
+      handlePublicAccess(paginaMap[publico] || "reportes");
+      setCheckingSession(false);
+      return;
+    }
+
     const ok = sb.restoreSession();
     if (ok) {
       sb.query("usuarios_sistema", `?auth_id=eq.${sb.userId}&select=*,roles_sistema(id,nombre,descripcion,permisos),templos(id,nombre)`)
@@ -5948,27 +6008,22 @@ export default function App() {
     } else {
       setCheckingSession(false);
     }
-  }, []);
+  }, [handlePublicAccess]);
 
   const handleLogout = async () => {
     // Si es usuario público, solo lo saco del modo público sin tocar sesión
-    if (usuario?._publico) { setUsuario(null); setPage("reportes"); return; }
+    if (usuario?._publico) {
+      // Limpiar query param ?publico de la URL para que no vuelva al modo público
+      if (window.location.search.includes("publico")) {
+        window.history.replaceState({}, "", window.location.pathname);
+      }
+      setUsuario(null);
+      setPage("reportes");
+      return;
+    }
     await sb.signOut(); setUsuario(null); setPage("dashboard");
   };
   const handlePageChange = (p) => { setPage(p); setMenuOpen(false); };
-
-  // Activar modo público (sin login): usuario mock con rol "lector" limitado a Reportes/Estadísticas/Historial
-  const handlePublicAccess = () => {
-    setUsuario({
-      _publico: true,
-      nombre: "Visitante",
-      email: null,
-      activo: true,
-      roles_sistema: { nombre: "público", descripcion: "Acceso público solo lectura" },
-      templos: null,
-    });
-    setPage("reportes");
-  };
 
   if (checkingSession) return (
     <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
