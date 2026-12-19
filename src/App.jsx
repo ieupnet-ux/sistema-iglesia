@@ -2503,7 +2503,7 @@ function ModuloHistorial() {
       {miembroSel && (
         <div style={{ background: "var(--surface-2)", border: "0.5px solid var(--border)", borderRadius: 12, padding: 18, marginBottom: 20, display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
           <Avatar foto={miembroSel.foto_url} nombre={`${miembroSel.nombres} ${miembroSel.apellidos}`} size={52} />
-          <div style={{ flex: 1 }}>
+          <div style={{ flex: 1, minWidth: 180 }}>
             <div style={{ fontSize: 17, fontWeight: 500, color: "var(--text-primary)", marginBottom: 4 }}>
               {miembroSel.apellidos}, {miembroSel.nombres}
             </div>
@@ -2514,6 +2514,21 @@ function ModuloHistorial() {
               {cargosActivos.length > 3 && <Badge label={`+${cargosActivos.length - 3} cargos`} role="accent" />}
             </div>
           </div>
+          <Btn
+            icon="x"
+            variant="secondary"
+            small
+            onClick={() => {
+              setMiembroSel(null);
+              setBusqueda("");
+              setSugerencias([]);
+              setHistorial([]);
+              setStats(null);
+              setChartData([]);
+            }}
+          >
+            Buscar otro miembro
+          </Btn>
         </div>
       )}
 
