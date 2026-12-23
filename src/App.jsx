@@ -30,7 +30,9 @@ const sb = {
   url: SUPABASE_URL,
   key: SUPABASE_ANON_KEY,
   authToken: null,
+  refreshTokenValue: null,
   userId: null,
+  _refreshing: null, // Promise en curso para evitar refresh paralelos
 
   headers(extra = {}) {
     return {
@@ -42,6 +44,60 @@ const sb = {
     };
   },
 
+  // Refresca el token usando refresh_token guardado.
+  // Se cachea la Promise para evitar varios refresh paralelos.
+  async refreshToken() {
+    if (!this.refreshTokenValue) return false;
+    if (this._refreshing) return this._refreshing;
+    this._refreshing = (async () => {
+      try {
+        const r = await fetch(`${this.url}/auth/v1/token?grant_type=refresh_token`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", apikey: this.key },
+          body: JSON.stringify({ refresh_token: this.refreshTokenValue }),
+        });
+        const d = await r.json();
+        if (r.ok && d.access_token) {
+          this.authToken = d.access_token;
+          if (d.refresh_token) this.refreshTokenValue = d.refresh_token;
+          if (d.user?.id) this.userId = d.user.id;
+          localStorage.setItem("iglesia_token", d.access_token);
+          if (d.refresh_token) localStorage.setItem("iglesia_rtoken", d.refresh_token);
+          if (d.user?.id) localStorage.setItem("iglesia_uid", d.user.id);
+          return true;
+        }
+        return false;
+      } catch { return false; }
+      finally { this._refreshing = null; }
+    })();
+    return this._refreshing;
+  },
+
+  // Wrapper: hace fetch, si falla por JWT expirado intenta refrescar y reintenta UNA vez
+  async _fetchWithRefresh(doFetch) {
+    let r = await doFetch();
+    if (r.status === 401 || r.status === 403) {
+      // Leer una vez para inspeccionar
+      const clone = r.clone();
+      let errMsg = "";
+      try { const j = await clone.json(); errMsg = (j.message || j.msg || "").toLowerCase(); } catch {}
+      if (/jwt|expired|token/.test(errMsg) || r.status === 401) {
+        const ok = await this.refreshToken();
+        if (ok) r = await doFetch();
+        else {
+          // Si no se puede refrescar: limpiar sesión y recargar
+          localStorage.removeItem("iglesia_token");
+          localStorage.removeItem("iglesia_rtoken");
+          localStorage.removeItem("iglesia_uid");
+          this.authToken = null; this.refreshTokenValue = null; this.userId = null;
+          window.alert("Tu sesión expiró. La página se recargará para que vuelvas a iniciar sesión.");
+          window.location.reload();
+        }
+      }
+    }
+    return r;
+  },
+
   async signIn(email, password) {
     const r = await fetch(`${this.url}/auth/v1/token?grant_type=password`, {
       method: "POST",
@@ -51,8 +107,10 @@ const sb = {
     const d = await r.json();
     if (d.access_token) {
       this.authToken = d.access_token;
+      this.refreshTokenValue = d.refresh_token || null;
       this.userId = d.user?.id;
       localStorage.setItem("iglesia_token", d.access_token);
+      if (d.refresh_token) localStorage.setItem("iglesia_rtoken", d.refresh_token);
       localStorage.setItem("iglesia_uid", d.user?.id);
     }
     return d;
@@ -60,8 +118,10 @@ const sb = {
 
   async signOut() {
     await fetch(`${this.url}/auth/v1/logout`, { method: "POST", headers: this.headers() });
-    this.authToken = null; this.userId = null;
-    localStorage.removeItem("iglesia_token"); localStorage.removeItem("iglesia_uid");
+    this.authToken = null; this.refreshTokenValue = null; this.userId = null;
+    localStorage.removeItem("iglesia_token");
+    localStorage.removeItem("iglesia_rtoken");
+    localStorage.removeItem("iglesia_uid");
   },
 
   async resetPasswordForEmail(email) {
@@ -74,71 +134,77 @@ const sb = {
   },
 
   async updatePassword(newPassword) {
-    const r = await fetch(`${this.url}/auth/v1/user`, {
+    const r = await this._fetchWithRefresh(() => fetch(`${this.url}/auth/v1/user`, {
       method: "PUT",
       headers: this.headers(),
       body: JSON.stringify({ password: newPassword }),
-    });
+    }));
     if (!r.ok) { const e = await r.json(); throw new Error(e.message || "Error al cambiar contraseña"); }
     return r.json();
   },
 
   async query(table, params = "") {
-    const r = await fetch(`${this.url}/rest/v1/${table}${params}`, { headers: this.headers() });
+    const r = await this._fetchWithRefresh(() => fetch(`${this.url}/rest/v1/${table}${params}`, { headers: this.headers() }));
     if (!r.ok) { const e = await r.json(); throw new Error(e.message || "Error"); }
     return r.json();
   },
 
   async insert(table, data) {
-    const r = await fetch(`${this.url}/rest/v1/${table}`, {
+    const r = await this._fetchWithRefresh(() => fetch(`${this.url}/rest/v1/${table}`, {
       method: "POST", headers: this.headers(),
       body: JSON.stringify(Array.isArray(data) ? data : [data]),
-    });
+    }));
     const d = await r.json();
     if (!r.ok) throw new Error(d.message || d.details || "Error al insertar");
     return d;
   },
 
   async update(table, id, data) {
-    const r = await fetch(`${this.url}/rest/v1/${table}?id=eq.${id}`, {
+    const r = await this._fetchWithRefresh(() => fetch(`${this.url}/rest/v1/${table}?id=eq.${id}`, {
       method: "PATCH", headers: this.headers(), body: JSON.stringify(data),
-    });
+    }));
     const d = await r.json();
     if (!r.ok) throw new Error(d.message || "Error al actualizar");
     return d;
   },
 
   async delete(table, id) {
-    const r = await fetch(`${this.url}/rest/v1/${table}?id=eq.${id}`, {
+    const r = await this._fetchWithRefresh(() => fetch(`${this.url}/rest/v1/${table}?id=eq.${id}`, {
       method: "DELETE", headers: this.headers({ Prefer: "" }),
-    });
+    }));
     return r.ok;
   },
 
   async upsert(table, data, onConflict) {
     const qs = onConflict ? `?on_conflict=${onConflict}` : "";
-    const r = await fetch(`${this.url}/rest/v1/${table}${qs}`, {
+    const r = await this._fetchWithRefresh(() => fetch(`${this.url}/rest/v1/${table}${qs}`, {
       method: "POST",
       headers: this.headers({ Prefer: "resolution=merge-duplicates,return=representation" }),
       body: JSON.stringify(Array.isArray(data) ? data : [data]),
-    });
+    }));
     return r.json();
   },
 
   async uploadPhoto(file, path) {
-    const r = await fetch(`${this.url}/storage/v1/object/miembros/${path}`, {
+    const r = await this._fetchWithRefresh(() => fetch(`${this.url}/storage/v1/object/miembros/${path}`, {
       method: "POST",
       headers: { apikey: this.key, Authorization: `Bearer ${this.authToken || this.key}`, "Content-Type": file.type },
       body: file,
-    });
+    }));
     if (r.ok) return `${this.url}/storage/v1/object/public/miembros/${path}`;
     return null;
   },
 
   restoreSession() {
     const token = localStorage.getItem("iglesia_token");
+    const rtoken = localStorage.getItem("iglesia_rtoken");
     const uid = localStorage.getItem("iglesia_uid");
-    if (token) { this.authToken = token; this.userId = uid; return true; }
+    if (token) {
+      this.authToken = token;
+      this.refreshTokenValue = rtoken;
+      this.userId = uid;
+      return true;
+    }
     return false;
   },
 };
@@ -4697,6 +4763,19 @@ function ModuloSesionesOficiales() {
   const abrirDetalle = (s) => { setSesionActiva(s); setVista("detalle"); };
   const volverLista = () => { setSesionActiva(null); setVista("lista"); cargarSesiones(); };
 
+  const eliminarDesdeList = async (s, e) => {
+    e.stopPropagation();
+    const msg = `¿ELIMINAR definitivamente la sesión?\n\n"${s.titulo}" (${fmtDate(s.fecha)})\n\nSe borrarán también sus temas, votos y oficiales presentes.`;
+    if (!window.confirm(msg)) return;
+    const confirm2 = window.prompt('Para confirmar escribí: ELIMINAR');
+    if (confirm2 !== "ELIMINAR") { toast("Eliminación cancelada", "info"); return; }
+    try {
+      await sb.delete("sesiones_oficiales", s.id);
+      toast("Sesión eliminada", "success");
+      cargarSesiones();
+    } catch (er) { toast("Error: " + er.message, "error"); }
+  };
+
   if (vista === "nueva") {
     return <NuevaSesion templos={templos} onCancel={() => setVista("lista")} onCreated={(s) => abrirDetalle(s)} />;
   }
@@ -4744,7 +4823,10 @@ function ModuloSesionesOficiales() {
                         <Badge label={s.estado === "abierta" ? "En curso" : "Cerrada"} role={s.estado === "abierta" ? "success" : "accent"} />
                       </td>
                       <td style={{ padding: "10px 14px", textAlign: "right" }}>
-                        <Btn small variant="secondary" icon="eye" onClick={() => abrirDetalle(s)}>Abrir</Btn>
+                        <div style={{ display: "inline-flex", gap: 4 }}>
+                          <Btn small variant="secondary" icon="eye" onClick={() => abrirDetalle(s)}>Abrir</Btn>
+                          <Btn small variant="danger" icon="trash" onClick={(e) => eliminarDesdeList(s, e)} title="Eliminar sesión"></Btn>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -5012,6 +5094,19 @@ function DetalleSesion({ sesion, onBack }) {
     } catch (e) { toast("Error: " + e.message, "error"); }
   };
 
+  const eliminarSesion = async () => {
+    const msg = `¿ELIMINAR definitivamente esta sesión?\n\n"${sesionData.titulo}"\n\nSe borrarán también todos sus temas, votos y oficiales presentes.\n\nEsta acción NO se puede deshacer.`;
+    if (!window.confirm(msg)) return;
+    // Confirmación extra escribiendo "ELIMINAR"
+    const confirm2 = window.prompt('Para confirmar escribí: ELIMINAR');
+    if (confirm2 !== "ELIMINAR") { toast("Eliminación cancelada", "info"); return; }
+    try {
+      await sb.delete("sesiones_oficiales", sesion.id);
+      toast("Sesión eliminada", "success");
+      onBack();
+    } catch (e) { toast("Error: " + e.message, "error"); }
+  };
+
   const generarActaPDF = async () => {
     try {
       if (!window.jspdf) {
@@ -5068,8 +5163,16 @@ function DetalleSesion({ sesion, onBack }) {
     doc.setFont(undefined, "bold");
     doc.text("TEMAS TRATADOS Y VOTACIONES", 20, y); y += 7;
 
+    // Map miembro_id -> nombre
+    const mapAsist = {};
+    asistentes.forEach(a => {
+      mapAsist[a.miembro_id] = `${a.miembros?.apellidos || ""}, ${a.miembros?.nombres || ""}`;
+    });
+
+    const VOTO_LABEL = { si: "SÍ", no: "NO", abstencion: "ABST." };
+
     temas.forEach(t => {
-      if (y > 240) { doc.addPage(); y = 20; }
+      if (y > 230) { doc.addPage(); y = 20; }
       const votos = votosPorTema[t.id] || [];
       doc.setFont(undefined, "bold");
       doc.setFontSize(11);
@@ -5078,18 +5181,82 @@ function DetalleSesion({ sesion, onBack }) {
         doc.setFont(undefined, "normal");
         doc.setFontSize(10);
         const lines = doc.splitTextToSize(t.descripcion, pageW - 40);
-        lines.forEach(l => { doc.text(l, 20, y); y += 5; });
+        lines.forEach(l => {
+          if (y > 275) { doc.addPage(); y = 20; }
+          doc.text(l, 20, y); y += 5;
+        });
       }
       doc.setFontSize(10);
       doc.setFont(undefined, "normal");
-      doc.text(`Votos a favor: ${t.votos_si}   Votos en contra: ${t.votos_no}   Abstenciones: ${t.votos_abstencion}`, 20, y); y += 6;
+      doc.text(`Totales — A favor: ${t.votos_si}   En contra: ${t.votos_no}   Abstenciones: ${t.votos_abstencion}`, 20, y); y += 6;
       if (t.resolucion) {
         doc.setFont(undefined, "bold");
         const resTxt = { aprobado: "APROBADO", rechazado: "RECHAZADO", empate: "EMPATE (pendiente de resolución)" }[t.resolucion] || "";
         doc.text(`Resolución: ${resTxt}`, 20, y); y += 7;
       }
+
+      // Detalle de votos individuales (agrupados por tipo)
+      if (votos.length > 0) {
+        doc.setFont(undefined, "bold");
+        doc.setFontSize(9);
+        if (y > 265) { doc.addPage(); y = 20; }
+        doc.text("Detalle de votación:", 20, y); y += 5;
+        doc.setFont(undefined, "normal");
+
+        const grupos = [
+          { tipo: "si", label: "A FAVOR (Sí)", color: [16, 128, 80] },
+          { tipo: "no", label: "EN CONTRA (No)", color: [192, 48, 48] },
+          { tipo: "abstencion", label: "ABSTENCIÓN", color: [180, 130, 20] },
+        ];
+
+        grupos.forEach(g => {
+          const votosDelTipo = votos.filter(v => v.voto === g.tipo);
+          if (votosDelTipo.length === 0) return;
+          if (y > 270) { doc.addPage(); y = 20; }
+          doc.setFont(undefined, "bold");
+          doc.setFontSize(9);
+          doc.setTextColor(g.color[0], g.color[1], g.color[2]);
+          doc.text(`${g.label} (${votosDelTipo.length}):`, 22, y); y += 4.5;
+          doc.setTextColor(0, 0, 0);
+          doc.setFont(undefined, "normal");
+          // 2 columnas de nombres para ahorrar espacio
+          const nombres = votosDelTipo.map(v => mapAsist[v.miembro_id] || "(oficial no identificado)").sort();
+          const colW = (pageW - 50) / 2;
+          nombres.forEach((n, i) => {
+            if (y > 275) { doc.addPage(); y = 20; }
+            const esPar = i % 2 === 0;
+            const xCol = esPar ? 26 : 26 + colW;
+            doc.text(`• ${n}`, xCol, y);
+            if (!esPar || i === nombres.length - 1) y += 4.5;
+          });
+          y += 2;
+        });
+
+        // Oficiales que no votaron
+        const idsVotaron = new Set(votos.map(v => v.miembro_id));
+        const noVotaron = asistentes.filter(a => !idsVotaron.has(a.miembro_id));
+        if (noVotaron.length > 0) {
+          if (y > 270) { doc.addPage(); y = 20; }
+          doc.setFont(undefined, "bold");
+          doc.setFontSize(9);
+          doc.setTextColor(120, 120, 120);
+          doc.text(`NO VOTARON (${noVotaron.length}):`, 22, y); y += 4.5;
+          doc.setFont(undefined, "normal");
+          doc.setTextColor(0, 0, 0);
+          const nombres = noVotaron.map(a => `${a.miembros?.apellidos}, ${a.miembros?.nombres}`).sort();
+          const colW = (pageW - 50) / 2;
+          nombres.forEach((n, i) => {
+            if (y > 275) { doc.addPage(); y = 20; }
+            const esPar = i % 2 === 0;
+            const xCol = esPar ? 26 : 26 + colW;
+            doc.text(`• ${n}`, xCol, y);
+            if (!esPar || i === nombres.length - 1) y += 4.5;
+          });
+        }
+      }
       doc.setFont(undefined, "normal");
-      y += 2;
+      doc.setTextColor(0, 0, 0);
+      y += 5;
     });
 
     // Firma
@@ -5121,6 +5288,7 @@ function DetalleSesion({ sesion, onBack }) {
             {!esCerrada && <Btn variant="danger" icon="lock" onClick={cerrarSesion} small={isMobile}>Cerrar sesión</Btn>}
             {esCerrada && <Btn variant="warning" icon="lock-open" onClick={reabrirSesion} small={isMobile}>Reabrir</Btn>}
             <Btn variant="primary" icon="file-download" onClick={generarActaPDF} small={isMobile}>Acta PDF</Btn>
+            <Btn variant="danger" icon="trash" onClick={eliminarSesion} small={isMobile} title="Eliminar sesión definitivamente">Eliminar</Btn>
           </div>
         }
       />
@@ -5361,9 +5529,11 @@ function TemaCard({ tema, asistentes, votos, esCerrada, onReload }) {
   const cerrarVotacion = async () => {
     if (!window.confirm("¿Cerrar la votación de este tema? Se calculará la resolución.")) return;
     try {
-      const si = votos.filter(v => v.voto === "si").length;
-      const no = votos.filter(v => v.voto === "no").length;
-      const abs = votos.filter(v => v.voto === "abstencion").length;
+      // Leer votos ACTUALES de la BD para evitar usar datos desactualizados del estado
+      const votosReales = await sb.query("sesion_votos", `?tema_id=eq.${tema.id}&select=voto`);
+      const si = (votosReales || []).filter(v => v.voto === "si").length;
+      const no = (votosReales || []).filter(v => v.voto === "no").length;
+      const abs = (votosReales || []).filter(v => v.voto === "abstencion").length;
       const resolucion = calcularResolucion(si, no, abs);
       await sb.update("sesion_temas", tema.id, {
         estado: "cerrado",
@@ -5372,7 +5542,23 @@ function TemaCard({ tema, asistentes, votos, esCerrada, onReload }) {
         closed_at: new Date().toISOString(),
       });
       await onReload();
-      toast(`Votación cerrada: ${RES_LABEL[resolucion]}`, "success");
+      toast(`Votación cerrada: ${RES_LABEL[resolucion]} (${si} Sí · ${no} No · ${abs} Abst.)`, "success");
+    } catch (e) { toast("Error: " + e.message, "error"); }
+  };
+
+  const recalcular = async () => {
+    try {
+      const votosReales = await sb.query("sesion_votos", `?tema_id=eq.${tema.id}&select=voto`);
+      const si = (votosReales || []).filter(v => v.voto === "si").length;
+      const no = (votosReales || []).filter(v => v.voto === "no").length;
+      const abs = (votosReales || []).filter(v => v.voto === "abstencion").length;
+      const resolucion = calcularResolucion(si, no, abs);
+      await sb.update("sesion_temas", tema.id, {
+        votos_si: si, votos_no: no, votos_abstencion: abs,
+        resolucion,
+      });
+      await onReload();
+      toast(`Recalculado: ${RES_LABEL[resolucion]} (${si} Sí · ${no} No · ${abs} Abst.)`, "success");
     } catch (e) { toast("Error: " + e.message, "error"); }
   };
 
@@ -5413,6 +5599,7 @@ function TemaCard({ tema, asistentes, votos, esCerrada, onReload }) {
           </div>
           <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
             {!esCerrada && !temaCerrado && <Btn small variant="success" icon="check" onClick={cerrarVotacion}>Cerrar votación</Btn>}
+            {!esCerrada && temaCerrado && <Btn small variant="secondary" icon="refresh" onClick={recalcular} title="Recontar votos actuales">Recalcular</Btn>}
             {!esCerrada && temaCerrado && <Btn small variant="warning" icon="lock-open" onClick={reabrirVotacion}>Reabrir</Btn>}
             {!esCerrada && <Btn small variant="ghost" icon="trash" onClick={eliminarTema}></Btn>}
           </div>
