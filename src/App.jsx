@@ -4825,8 +4825,20 @@ function DetalleSesion({ sesion, onBack }) {
   const [votosPorTema, setVotosPorTema] = useState({}); // {tema_id: [votos]}
   const [loading, setLoading] = useState(true);
   const [mostrarPINs, setMostrarPINs] = useState(false);
+  // Filtro: qué grupos participan en esta sesión (array de IDs)
+  const [gruposElegibles, setGruposElegibles] = useState([]); // grupos tipo oficial/ayudante/anciano
+  const [gruposSeleccionados, setGruposSeleccionados] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("sesiones_grupos_sel") || "null") || null; } catch { return null; }
+  });
 
   const esCerrada = sesionData.estado === "cerrada";
+
+  // Persistir selección
+  useEffect(() => {
+    if (gruposSeleccionados !== null) {
+      localStorage.setItem("sesiones_grupos_sel", JSON.stringify(gruposSeleccionados));
+    }
+  }, [gruposSeleccionados]);
 
   const cargar = async () => {
     setLoading(true);
@@ -4842,15 +4854,32 @@ function DetalleSesion({ sesion, onBack }) {
       setAsistentes(ax || []);
       setTemas(tx || []);
 
-      // Cargar oficiales (grupo "Oficial" + "Ayudante" + "Anciano")
+      // Grupos elegibles para sesión: oficial, ayudante, anciano
       const gruposObj = (gx || []).filter(g => /oficial|ayudante|anciano/i.test(g.nombre));
-      if (gruposObj.length > 0) {
-        const idsGrupo = gruposObj.map(g => g.id).join(",");
+      setGruposElegibles(gruposObj);
+
+      // Si no hay selección previa, usar todos los grupos elegibles
+      const idsElegibles = gruposObj.map(g => g.id);
+      let seleccion = gruposSeleccionados;
+      if (!seleccion || seleccion.length === 0) {
+        seleccion = idsElegibles;
+        setGruposSeleccionados(idsElegibles);
+      } else {
+        // Filtrar IDs que ya no existen
+        seleccion = seleccion.filter(id => idsElegibles.includes(id));
+        if (seleccion.length === 0) {
+          seleccion = idsElegibles;
+          setGruposSeleccionados(idsElegibles);
+        }
+      }
+
+      // Cargar miembros SOLO de los grupos seleccionados
+      if (seleccion.length > 0) {
+        const idsGrupo = seleccion.join(",");
         const relaciones = await sb.query("miembro_grupos", `?grupo_id=in.(${idsGrupo})&activo=eq.true&select=miembro_id,grupo_id`);
         const idsOficiales = [...new Set((relaciones || []).map(r => r.miembro_id))];
         if (idsOficiales.length > 0) {
           const ms = await sb.query("miembros", `?id=in.(${idsOficiales.join(",")})&estado=neq.retirado&select=id,nombres,apellidos,foto_url,estado&order=apellidos.asc,nombres.asc`);
-          // Agregar grupo_nombre para mostrar
           const mapGrupos = {};
           (relaciones || []).forEach(r => {
             const g = gruposObj.find(x => x.id === r.grupo_id);
@@ -4883,7 +4912,14 @@ function DetalleSesion({ sesion, onBack }) {
     setLoading(false);
   };
 
-  useEffect(() => { cargar(); /* eslint-disable-next-line */ }, [sesion.id]);
+  useEffect(() => { cargar(); /* eslint-disable-next-line */ }, [sesion.id, JSON.stringify(gruposSeleccionados)]);
+
+  const toggleGrupo = (id) => {
+    setGruposSeleccionados(prev => {
+      const actual = prev || gruposElegibles.map(g => g.id);
+      return actual.includes(id) ? actual.filter(x => x !== id) : [...actual, id];
+    });
+  };
 
   // Marcar / desmarcar presente
   const togglePresente = async (miembro) => {
@@ -5100,6 +5136,41 @@ function DetalleSesion({ sesion, onBack }) {
       {/* TAB PRESENTES */}
       {tab === "presentes" && (
         <div>
+          {/* Filtro: qué grupos participan */}
+          {gruposElegibles.length > 0 && (
+            <div style={{ background: "var(--surface-1)", border: "0.5px solid var(--border)", borderRadius: 10, padding: "10px 14px", marginBottom: 12 }}>
+              <div style={{ fontSize: 12, fontWeight: 500, color: "var(--text-secondary)", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
+                <i className="ti ti-filter" /> Grupos que participan de esta votación:
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {gruposElegibles.map(g => {
+                  const seleccionados = gruposSeleccionados || gruposElegibles.map(x => x.id);
+                  const activo = seleccionados.includes(g.id);
+                  return (
+                    <button
+                      key={g.id}
+                      onClick={() => toggleGrupo(g.id)}
+                      style={{
+                        padding: "6px 14px", fontSize: 13, fontWeight: 500,
+                        background: activo ? "var(--bg-pro)" : "transparent",
+                        color: activo ? "var(--text-pro)" : "var(--text-muted)",
+                        border: `1px solid ${activo ? "var(--border-pro)" : "var(--border)"}`,
+                        borderRadius: 20, cursor: "pointer",
+                        display: "inline-flex", alignItems: "center", gap: 6,
+                      }}
+                    >
+                      <i className={`ti ti-${activo ? "check" : "plus"}`} style={{ fontSize: 13 }} />
+                      {g.nombre}
+                    </button>
+                  );
+                })}
+              </div>
+              <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 6 }}>
+                Se recuerda la selección entre sesiones. Si desmarcas un grupo con oficiales ya presentes, ellos siguen contando para la votación.
+              </div>
+            </div>
+          )}
+
           <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap", alignItems: "center" }}>
             {!esCerrada && <>
               <Btn variant="success" icon="checks" small onClick={marcarTodos}>Marcar todos</Btn>
@@ -5109,7 +5180,7 @@ function DetalleSesion({ sesion, onBack }) {
               {mostrarPINs ? "Ocultar PINs" : "Mostrar PINs"}
             </Btn>
             <span style={{ marginLeft: "auto", fontSize: 13, color: "var(--text-muted)" }}>
-              {asistentes.length} de {miembrosOficiales.length} oficiales/ayudantes/ancianos
+              {asistentes.length} de {miembrosOficiales.length} miembros elegibles
             </span>
           </div>
 
