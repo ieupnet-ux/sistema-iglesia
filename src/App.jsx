@@ -4907,10 +4907,14 @@ function DetalleSesion({ sesion, onBack }) {
   const [votosPorTema, setVotosPorTema] = useState({}); // {tema_id: [votos]}
   const [loading, setLoading] = useState(true);
   const [mostrarPINs, setMostrarPINs] = useState(false);
-  // Filtro: qué grupos participan en esta sesión (array de IDs)
-  const [gruposElegibles, setGruposElegibles] = useState([]); // grupos tipo oficial/ayudante/anciano
+  // Filtro: qué grupos/cargos participan en esta sesión (array de IDs)
+  const [gruposElegibles, setGruposElegibles] = useState([]);
+  const [cargosElegibles, setCargosElegibles] = useState([]);
   const [gruposSeleccionados, setGruposSeleccionados] = useState(() => {
     try { return JSON.parse(localStorage.getItem("sesiones_grupos_sel") || "null") || null; } catch { return null; }
+  });
+  const [cargosSeleccionados, setCargosSeleccionados] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("sesiones_cargos_sel") || "null") || null; } catch { return null; }
   });
 
   const esCerrada = sesionData.estado === "cerrada";
@@ -4921,6 +4925,11 @@ function DetalleSesion({ sesion, onBack }) {
       localStorage.setItem("sesiones_grupos_sel", JSON.stringify(gruposSeleccionados));
     }
   }, [gruposSeleccionados]);
+  useEffect(() => {
+    if (cargosSeleccionados !== null) {
+      localStorage.setItem("sesiones_cargos_sel", JSON.stringify(cargosSeleccionados));
+    }
+  }, [cargosSeleccionados]);
 
   const cargar = async () => {
     setLoading(true);
@@ -4936,43 +4945,64 @@ function DetalleSesion({ sesion, onBack }) {
       setAsistentes(ax || []);
       setTemas(tx || []);
 
-      // Grupos elegibles para sesión: oficial, ayudante, anciano
-      const gruposObj = (gx || []).filter(g => /oficial|ayudante|anciano/i.test(g.nombre));
+      // Elegibles: TODOS los grupos y cargos activos
+      const gruposObj = gx || [];
+      const cargosObj = cx || [];
       setGruposElegibles(gruposObj);
+      setCargosElegibles(cargosObj);
 
-      // Si no hay selección previa, usar todos los grupos elegibles
-      const idsElegibles = gruposObj.map(g => g.id);
-      let seleccion = gruposSeleccionados;
-      if (!seleccion || seleccion.length === 0) {
-        seleccion = idsElegibles;
-        setGruposSeleccionados(idsElegibles);
+      const autoG = gruposObj.filter(g => /oficial|ayudante|anciano|presb[ií]tero|di[áa]cono|pastor/i.test(g.nombre)).map(g => g.id);
+      const autoC = cargosObj.filter(c => /oficial|ayudante|anciano|presb[ií]tero|di[áa]cono|pastor/i.test(c.nombre)).map(c => c.id);
+
+      const idsTodosG = gruposObj.map(g => g.id);
+      const idsTodosC = cargosObj.map(c => c.id);
+
+      let selG = gruposSeleccionados;
+      if (!selG) {
+        selG = autoG.length > 0 ? autoG : [];
+        setGruposSeleccionados(selG);
       } else {
-        // Filtrar IDs que ya no existen
-        seleccion = seleccion.filter(id => idsElegibles.includes(id));
-        if (seleccion.length === 0) {
-          seleccion = idsElegibles;
-          setGruposSeleccionados(idsElegibles);
-        }
+        selG = selG.filter(id => idsTodosG.includes(id));
       }
 
-      // Cargar miembros SOLO de los grupos seleccionados
-      if (seleccion.length > 0) {
-        const idsGrupo = seleccion.join(",");
-        const relaciones = await sb.query("miembro_grupos", `?grupo_id=in.(${idsGrupo})&activo=eq.true&select=miembro_id,grupo_id`);
-        const idsOficiales = [...new Set((relaciones || []).map(r => r.miembro_id))];
-        if (idsOficiales.length > 0) {
-          const ms = await sb.query("miembros", `?id=in.(${idsOficiales.join(",")})&estado=neq.retirado&select=id,nombres,apellidos,foto_url,estado&order=apellidos.asc,nombres.asc`);
-          const mapGrupos = {};
-          (relaciones || []).forEach(r => {
-            const g = gruposObj.find(x => x.id === r.grupo_id);
-            if (!g) return;
-            mapGrupos[r.miembro_id] = mapGrupos[r.miembro_id] || [];
-            if (!mapGrupos[r.miembro_id].includes(g.nombre)) mapGrupos[r.miembro_id].push(g.nombre);
-          });
-          setMiembrosOficiales((ms || []).map(m => ({ ...m, _grupos: mapGrupos[m.id] || [] })));
-        } else {
-          setMiembrosOficiales([]);
-        }
+      let selC = cargosSeleccionados;
+      if (!selC) {
+        selC = autoC.length > 0 ? autoC : [];
+        setCargosSeleccionados(selC);
+      } else {
+        selC = selC.filter(id => idsTodosC.includes(id));
+      }
+
+      // Cargar miembros de los grupos Y/O cargos seleccionados (union)
+      const idsMiembros = new Set();
+      const mapGrupos = {}; // miembro_id -> [nombres de grupos/cargos]
+
+      if (selG.length > 0) {
+        const relsG = await sb.query("miembro_grupos", `?grupo_id=in.(${selG.join(",")})&activo=eq.true&select=miembro_id,grupo_id`);
+        (relsG || []).forEach(r => {
+          idsMiembros.add(r.miembro_id);
+          const g = gruposObj.find(x => x.id === r.grupo_id);
+          if (!g) return;
+          mapGrupos[r.miembro_id] = mapGrupos[r.miembro_id] || [];
+          if (!mapGrupos[r.miembro_id].includes(g.nombre)) mapGrupos[r.miembro_id].push(g.nombre);
+        });
+      }
+
+      if (selC.length > 0) {
+        const relsC = await sb.query("miembro_cargos", `?cargo_id=in.(${selC.join(",")})&activo=eq.true&select=miembro_id,cargo_id`);
+        (relsC || []).forEach(r => {
+          idsMiembros.add(r.miembro_id);
+          const c = cargosObj.find(x => x.id === r.cargo_id);
+          if (!c) return;
+          mapGrupos[r.miembro_id] = mapGrupos[r.miembro_id] || [];
+          if (!mapGrupos[r.miembro_id].includes(c.nombre)) mapGrupos[r.miembro_id].push(c.nombre);
+        });
+      }
+
+      if (idsMiembros.size > 0) {
+        const idsArr = [...idsMiembros];
+        const ms = await sb.query("miembros", `?id=in.(${idsArr.join(",")})&estado=neq.retirado&select=id,nombres,apellidos,foto_url,estado&order=apellidos.asc,nombres.asc`);
+        setMiembrosOficiales((ms || []).map(m => ({ ...m, _grupos: mapGrupos[m.id] || [] })));
       } else {
         setMiembrosOficiales([]);
       }
@@ -4994,11 +5024,17 @@ function DetalleSesion({ sesion, onBack }) {
     setLoading(false);
   };
 
-  useEffect(() => { cargar(); /* eslint-disable-next-line */ }, [sesion.id, JSON.stringify(gruposSeleccionados)]);
+  useEffect(() => { cargar(); /* eslint-disable-next-line */ }, [sesion.id, JSON.stringify(gruposSeleccionados), JSON.stringify(cargosSeleccionados)]);
 
   const toggleGrupo = (id) => {
     setGruposSeleccionados(prev => {
-      const actual = prev || gruposElegibles.map(g => g.id);
+      const actual = prev || [];
+      return actual.includes(id) ? actual.filter(x => x !== id) : [...actual, id];
+    });
+  };
+  const toggleCargo = (id) => {
+    setCargosSeleccionados(prev => {
+      const actual = prev || [];
       return actual.includes(id) ? actual.filter(x => x !== id) : [...actual, id];
     });
   };
@@ -5104,6 +5140,48 @@ function DetalleSesion({ sesion, onBack }) {
       await sb.delete("sesiones_oficiales", sesion.id);
       toast("Sesión eliminada", "success");
       onBack();
+    } catch (e) { toast("Error: " + e.message, "error"); }
+  };
+
+  const [editando, setEditando] = useState(false);
+  const [templosList, setTemplosList] = useState([]);
+  const [editDatos, setEditDatos] = useState({ titulo: "", fecha: "", lugar: "", moderador: "", templo_id: "" });
+
+  const abrirEdit = async () => {
+    setEditDatos({
+      titulo: sesionData.titulo || "",
+      fecha: sesionData.fecha || "",
+      lugar: sesionData.lugar || "",
+      moderador: sesionData.moderador || "",
+      templo_id: sesionData.templo_id || "",
+    });
+    try {
+      const ts = await sb.query("templos", "?activo=eq.true&order=nombre");
+      setTemplosList(ts || []);
+    } catch { setTemplosList([]); }
+    setEditando(true);
+  };
+
+  const guardarEdit = async () => {
+    if (!editDatos.titulo.trim()) { toast("El título es obligatorio", "warn"); return; }
+    try {
+      const payload = {
+        titulo: editDatos.titulo.trim(),
+        fecha: editDatos.fecha,
+        lugar: editDatos.lugar.trim() || null,
+        moderador: editDatos.moderador.trim() || null,
+        templo_id: editDatos.templo_id || null,
+      };
+      await sb.update("sesiones_oficiales", sesion.id, payload);
+      // Buscar nombre del templo nuevo si cambió
+      const nuevoTemplo = templosList.find(t => t.id === editDatos.templo_id);
+      setSesionData(prev => ({
+        ...prev,
+        ...payload,
+        templos: nuevoTemplo ? { id: nuevoTemplo.id, nombre: nuevoTemplo.nombre } : null,
+      }));
+      setEditando(false);
+      toast("Datos de la sesión actualizados", "success");
     } catch (e) { toast("Error: " + e.message, "error"); }
   };
 
@@ -5285,6 +5363,7 @@ function DetalleSesion({ sesion, onBack }) {
         action={
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             <Btn variant="ghost" icon="arrow-left" onClick={onBack} small={isMobile}>Volver</Btn>
+            {!esCerrada && <Btn variant="secondary" icon="edit" onClick={abrirEdit} small={isMobile} title="Editar datos de la sesión">Editar</Btn>}
             {!esCerrada && <Btn variant="danger" icon="lock" onClick={cerrarSesion} small={isMobile}>Cerrar sesión</Btn>}
             {esCerrada && <Btn variant="warning" icon="lock-open" onClick={reabrirSesion} small={isMobile}>Reabrir</Btn>}
             <Btn variant="primary" icon="file-download" onClick={generarActaPDF} small={isMobile}>Acta PDF</Btn>
@@ -5316,40 +5395,96 @@ function DetalleSesion({ sesion, onBack }) {
       {/* TAB PRESENTES */}
       {tab === "presentes" && (
         <div>
-          {/* Filtro: qué grupos participan */}
-          {gruposElegibles.length > 0 && (
-            <div style={{ background: "var(--surface-1)", border: "0.5px solid var(--border)", borderRadius: 10, padding: "10px 14px", marginBottom: 12 }}>
-              <div style={{ fontSize: 12, fontWeight: 500, color: "var(--text-secondary)", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
-                <i className="ti ti-filter" /> Grupos que participan de esta votación:
-              </div>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                {gruposElegibles.map(g => {
-                  const seleccionados = gruposSeleccionados || gruposElegibles.map(x => x.id);
-                  const activo = seleccionados.includes(g.id);
-                  return (
-                    <button
-                      key={g.id}
-                      onClick={() => toggleGrupo(g.id)}
-                      style={{
-                        padding: "6px 14px", fontSize: 13, fontWeight: 500,
-                        background: activo ? "var(--bg-pro)" : "transparent",
-                        color: activo ? "var(--text-pro)" : "var(--text-muted)",
-                        border: `1px solid ${activo ? "var(--border-pro)" : "var(--border)"}`,
-                        borderRadius: 20, cursor: "pointer",
-                        display: "inline-flex", alignItems: "center", gap: 6,
-                      }}
-                    >
-                      <i className={`ti ti-${activo ? "check" : "plus"}`} style={{ fontSize: 13 }} />
-                      {g.nombre}
-                    </button>
-                  );
-                })}
-              </div>
-              <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 6 }}>
-                Se recuerda la selección entre sesiones. Si desmarcas un grupo con oficiales ya presentes, ellos siguen contando para la votación.
-              </div>
+          {/* Filtro: qué grupos/cargos participan (SIEMPRE visible) */}
+          <div style={{ background: "var(--surface-1)", border: "0.5px solid var(--border)", borderRadius: 10, padding: "10px 14px", marginBottom: 12 }}>
+            <div style={{ fontSize: 12, fontWeight: 500, color: "var(--text-secondary)", marginBottom: 10, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <i className="ti ti-filter" /> Quiénes participan de esta votación: <span style={{ fontWeight: 400, color: "var(--text-muted)" }}>(elegí cualquier combinación de grupos y/o cargos)</span>
             </div>
-          )}
+
+            {/* Cargos */}
+            {cargosElegibles.length > 0 && (
+              <div style={{ marginBottom: 10 }}>
+                <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-muted)", marginBottom: 6, letterSpacing: 1 }}>CARGOS</div>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  {cargosElegibles.map(c => {
+                    const seleccionados = cargosSeleccionados || [];
+                    const activo = seleccionados.includes(c.id);
+                    return (
+                      <button
+                        key={c.id}
+                        onClick={() => toggleCargo(c.id)}
+                        style={{
+                          padding: "5px 12px", fontSize: 12, fontWeight: 500,
+                          background: activo ? "var(--bg-success)" : "transparent",
+                          color: activo ? "var(--text-success)" : "var(--text-muted)",
+                          border: `1px solid ${activo ? "var(--border-success)" : "var(--border)"}`,
+                          borderRadius: 20, cursor: "pointer",
+                          display: "inline-flex", alignItems: "center", gap: 5,
+                        }}
+                      >
+                        <i className={`ti ti-${activo ? "check" : "plus"}`} style={{ fontSize: 12 }} />
+                        {c.nombre}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Grupos */}
+            {gruposElegibles.length > 0 && (
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-muted)", marginBottom: 6, letterSpacing: 1 }}>GRUPOS</div>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  {gruposElegibles.map(g => {
+                    const seleccionados = gruposSeleccionados || [];
+                    const activo = seleccionados.includes(g.id);
+                    return (
+                      <button
+                        key={g.id}
+                        onClick={() => toggleGrupo(g.id)}
+                        style={{
+                          padding: "5px 12px", fontSize: 12, fontWeight: 500,
+                          background: activo ? "var(--bg-pro)" : "transparent",
+                          color: activo ? "var(--text-pro)" : "var(--text-muted)",
+                          border: `1px solid ${activo ? "var(--border-pro)" : "var(--border)"}`,
+                          borderRadius: 20, cursor: "pointer",
+                          display: "inline-flex", alignItems: "center", gap: 5,
+                        }}
+                      >
+                        <i className={`ti ti-${activo ? "check" : "plus"}`} style={{ fontSize: 12 }} />
+                        {g.nombre}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {gruposElegibles.length === 0 && cargosElegibles.length === 0 && (
+              <div style={{ fontSize: 13, color: "var(--text-warning)", padding: "8px 0" }}>
+                ⚠️ No se encontraron grupos ni cargos activos. Ve a Configuración y verificá.
+              </div>
+            )}
+
+            <div style={{ display: "flex", gap: 14, marginTop: 10, flexWrap: "wrap" }}>
+              <button
+                onClick={() => { setCargosSeleccionados(cargosElegibles.map(c => c.id)); setGruposSeleccionados(gruposElegibles.map(g => g.id)); }}
+                style={{ fontSize: 11, background: "none", border: "none", color: "var(--text-pro)", cursor: "pointer", padding: 0 }}
+              >
+                <i className="ti ti-checks" /> Marcar todo
+              </button>
+              <button
+                onClick={() => { setCargosSeleccionados([]); setGruposSeleccionados([]); }}
+                style={{ fontSize: 11, background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: 0 }}
+              >
+                <i className="ti ti-x" /> Desmarcar todo
+              </button>
+            </div>
+            <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 6 }}>
+              La selección se recuerda en este navegador. Los miembros ya presentes siguen contando aunque desmarques su grupo/cargo.
+            </div>
+          </div>
 
           <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap", alignItems: "center" }}>
             {!esCerrada && <>
@@ -5490,6 +5625,24 @@ function DetalleSesion({ sesion, onBack }) {
             <Btn variant="primary" icon="file-download" onClick={generarActaPDF}>Descargar Acta PDF</Btn>
           </div>
         </div>
+      )}
+
+      {/* MODAL: editar datos de la sesión */}
+      {editando && (
+        <Modal title="Editar datos de la sesión" onClose={() => setEditando(false)}>
+          <Inp label="Título *" value={editDatos.titulo} onChange={e => setEditDatos(p => ({ ...p, titulo: e.target.value }))} placeholder="Ej: Reunión de Consejo" />
+          <Inp label="Fecha" type="date" value={editDatos.fecha} onChange={e => setEditDatos(p => ({ ...p, fecha: e.target.value }))} />
+          <Inp label="Lugar" value={editDatos.lugar} onChange={e => setEditDatos(p => ({ ...p, lugar: e.target.value }))} placeholder="Ej: Templo central" />
+          <Inp label="Moderador / Presidente" value={editDatos.moderador} onChange={e => setEditDatos(p => ({ ...p, moderador: e.target.value }))} placeholder="Nombre de quien preside" />
+          <Sel label="Templo (opcional)" value={editDatos.templo_id} onChange={e => setEditDatos(p => ({ ...p, templo_id: e.target.value }))}>
+            <option value="">— Sin templo asociado —</option>
+            {templosList.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
+          </Sel>
+          <div style={{ display: "flex", gap: 8, marginTop: 16, justifyContent: "flex-end" }}>
+            <Btn variant="ghost" onClick={() => setEditando(false)}>Cancelar</Btn>
+            <Btn variant="primary" icon="check" onClick={guardarEdit}>Guardar cambios</Btn>
+          </div>
+        </Modal>
       )}
     </div>
   );
