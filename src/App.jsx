@@ -5012,8 +5012,20 @@ function DetalleSesion({ sesion, onBack }) {
     } catch (e) { toast("Error: " + e.message, "error"); }
   };
 
-  const generarActaPDF = () => {
-    if (typeof window.jspdf === "undefined") { toast("Librería PDF no cargada aún, reintenta en unos segundos", "warn"); return; }
+  const generarActaPDF = async () => {
+    try {
+      if (!window.jspdf) {
+        await new Promise((resolve, reject) => {
+          const s = document.createElement("script");
+          s.src = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js";
+          s.onload = resolve; s.onerror = reject;
+          document.head.appendChild(s);
+        });
+      }
+    } catch (e) {
+      toast("No se pudo cargar la librería PDF. Revisa tu conexión.", "error");
+      return;
+    }
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF();
     const pageW = doc.internal.pageSize.getWidth();
