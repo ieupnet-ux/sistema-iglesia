@@ -166,8 +166,8 @@ const ESTADO_COLORS = { presente: "#10B981", ausente: "#EF4444", justificado: "#
 const PIE_COLORS = ["#178CC7","#17A57A","#D85A30","#8B5CF6","#F59E0B","#EF4444"];
 const PERMS = {
   superadmin: ["todo"],
-  admin: ["miembros","asistencia","reportes","config"],
-  secretario: ["miembros","asistencia","reportes"],
+  admin: ["miembros","asistencia","reportes","config","sesiones"],
+  secretario: ["miembros","asistencia","reportes","sesiones"],
   lector: ["reportes"],
   "público": ["reportes"], // Acceso público sin login: solo lectura de reportes
 };
@@ -434,6 +434,7 @@ const NAV_ITEMS = [
   { id: "tareas", icon: "checklist", label: "Tareas", perm: "reportes", role: "danger" },
   { id: "estadisticas_tareas", icon: "chart-dots-3", label: "Estadísticas", perm: "reportes", role: "pro" },
   { id: "diagramacion", icon: "calendar-stats", label: "Diagramación", perm: "asistencia", role: "success" },
+  { id: "sesiones", icon: "gavel", label: "Sesiones", perm: "sesiones", role: "pro" },
   { id: "visitas", icon: "mail", label: "Visitas", perm: "config", role: "warning" },
   { id: "legajos", icon: "folder-open", label: "Legajos", perm: "config", role: "pro" },
   { id: "reportes", icon: "chart-bar", label: "Reportes", perm: "reportes", role: "danger" },
@@ -4648,6 +4649,960 @@ function ModuloDiagramacion() {
 }
 
 // ─────────────────────────────────────────────────────────────
+// MÓDULO SESIONES OFICIALES (Votaciones de oficiales/ayudantes)
+// ─────────────────────────────────────────────────────────────
+const RES_LABEL = { aprobado: "APROBADO", rechazado: "RECHAZADO", empate: "EMPATE" };
+const RES_ROLE  = { aprobado: "success", rechazado: "danger", empate: "warning" };
+
+function calcularResolucion(si, no, abs) {
+  if (si > no) return "aprobado";
+  if (no > si) return "rechazado";
+  return "empate";
+}
+
+function generarPIN(existentes = new Set()) {
+  let pin;
+  let intentos = 0;
+  do {
+    pin = String(Math.floor(1000 + Math.random() * 9000));
+    intentos++;
+  } while (existentes.has(pin) && intentos < 100);
+  return pin;
+}
+
+function ModuloSesionesOficiales() {
+  const { usuario, toast } = useApp();
+  const isMobile = useIsMobile();
+  const [vista, setVista] = useState("lista"); // "lista" | "detalle" | "nueva"
+  const [sesionActiva, setSesionActiva] = useState(null);
+  const [sesiones, setSesiones] = useState([]);
+  const [templos, setTemplos] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  const cargarSesiones = async () => {
+    setLoading(true);
+    try {
+      const [sx, tx] = await Promise.all([
+        sb.query("sesiones_oficiales", "?select=*,templos(id,nombre)&order=fecha.desc,created_at.desc"),
+        sb.query("templos", "?activo=eq.true&order=nombre"),
+      ]);
+      setSesiones(sx || []);
+      setTemplos(tx || []);
+    } catch (e) { toast("Error cargando sesiones: " + e.message, "error"); }
+    setLoading(false);
+  };
+
+  useEffect(() => { cargarSesiones(); /* eslint-disable-next-line */ }, []);
+
+  const abrirDetalle = (s) => { setSesionActiva(s); setVista("detalle"); };
+  const volverLista = () => { setSesionActiva(null); setVista("lista"); cargarSesiones(); };
+
+  if (vista === "nueva") {
+    return <NuevaSesion templos={templos} onCancel={() => setVista("lista")} onCreated={(s) => abrirDetalle(s)} />;
+  }
+  if (vista === "detalle" && sesionActiva) {
+    return <DetalleSesion sesion={sesionActiva} onBack={volverLista} />;
+  }
+
+  return (
+    <div>
+      <SectionHeader
+        title="Sesiones oficiales"
+        icon="gavel"
+        role="pro"
+        action={<Btn variant="primary" icon="plus" onClick={() => setVista("nueva")}>Nueva sesión</Btn>}
+      />
+      {loading ? <Spinner /> : (
+        sesiones.length === 0 ? (
+          <div style={{ textAlign: "center", padding: 48, color: "var(--text-muted)", background: "var(--surface-1)", borderRadius: 12, border: "0.5px solid var(--border)" }}>
+            <i className="ti ti-gavel" style={{ fontSize: 42, display: "block", marginBottom: 8, opacity: 0.4 }} />
+            <div style={{ fontSize: 15 }}>No hay sesiones registradas</div>
+            <div style={{ fontSize: 13, marginTop: 4 }}>Creá una nueva para comenzar a tratar y votar temas.</div>
+          </div>
+        ) : (
+          <div style={{ background: "var(--surface-1)", borderRadius: 12, border: "0.5px solid var(--border)", overflow: "hidden" }}>
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                <thead>
+                  <tr style={{ background: "var(--surface-2)", borderBottom: "0.5px solid var(--border)" }}>
+                    <th style={{ padding: "10px 14px", textAlign: "left", fontWeight: 500, color: "var(--text-secondary)" }}>Fecha</th>
+                    <th style={{ padding: "10px 14px", textAlign: "left", fontWeight: 500, color: "var(--text-secondary)" }}>Título</th>
+                    <th style={{ padding: "10px 14px", textAlign: "left", fontWeight: 500, color: "var(--text-secondary)" }}>Templo</th>
+                    <th style={{ padding: "10px 14px", textAlign: "left", fontWeight: 500, color: "var(--text-secondary)" }}>Moderador</th>
+                    <th style={{ padding: "10px 14px", textAlign: "center", fontWeight: 500, color: "var(--text-secondary)" }}>Estado</th>
+                    <th style={{ padding: "10px 14px" }}></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sesiones.map(s => (
+                    <tr key={s.id} style={{ borderBottom: "0.5px solid var(--border)" }}>
+                      <td style={{ padding: "10px 14px" }}>{fmtDate(s.fecha)}</td>
+                      <td style={{ padding: "10px 14px", fontWeight: 500 }}>{s.titulo}</td>
+                      <td style={{ padding: "10px 14px", color: "var(--text-secondary)" }}>{s.templos?.nombre || "—"}</td>
+                      <td style={{ padding: "10px 14px", color: "var(--text-secondary)" }}>{s.moderador || "—"}</td>
+                      <td style={{ padding: "10px 14px", textAlign: "center" }}>
+                        <Badge label={s.estado === "abierta" ? "En curso" : "Cerrada"} role={s.estado === "abierta" ? "success" : "accent"} />
+                      </td>
+                      <td style={{ padding: "10px 14px", textAlign: "right" }}>
+                        <Btn small variant="secondary" icon="eye" onClick={() => abrirDetalle(s)}>Abrir</Btn>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )
+      )}
+    </div>
+  );
+}
+
+function NuevaSesion({ templos, onCancel, onCreated }) {
+  const { toast } = useApp();
+  const [titulo, setTitulo] = useState("");
+  const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10));
+  const [lugar, setLugar] = useState("");
+  const [moderador, setModerador] = useState("");
+  const [templo, setTemplo] = useState("");
+  const [guardando, setGuardando] = useState(false);
+
+  const crear = async () => {
+    if (!titulo.trim()) { toast("Ingresa un título", "warn"); return; }
+    setGuardando(true);
+    try {
+      const res = await sb.insert("sesiones_oficiales", {
+        titulo: titulo.trim(),
+        fecha,
+        lugar: lugar.trim() || null,
+        templo_id: templo || null,
+        moderador: moderador.trim() || null,
+        estado: "abierta",
+        created_by: sb.userId,
+      });
+      toast("Sesión creada", "success");
+      onCreated(res[0]);
+    } catch (e) { toast("Error: " + e.message, "error"); }
+    setGuardando(false);
+  };
+
+  return (
+    <div>
+      <SectionHeader
+        title="Nueva sesión oficial"
+        icon="plus"
+        role="pro"
+        action={<Btn variant="ghost" icon="arrow-left" onClick={onCancel}>Volver</Btn>}
+      />
+      <div style={{ background: "var(--surface-1)", borderRadius: 12, border: "0.5px solid var(--border)", padding: 20, maxWidth: 600 }}>
+        <Inp label="Título de la sesión *" value={titulo} onChange={e => setTitulo(e.target.value)} placeholder="Ej: Reunión de Consejo de Oficiales" />
+        <Inp label="Fecha *" type="date" value={fecha} onChange={e => setFecha(e.target.value)} />
+        <Inp label="Lugar" value={lugar} onChange={e => setLugar(e.target.value)} placeholder="Ej: Templo central" />
+        <Inp label="Moderador / Presidente" value={moderador} onChange={e => setModerador(e.target.value)} placeholder="Nombre de quien preside" />
+        <Sel label="Templo (opcional)" value={templo} onChange={e => setTemplo(e.target.value)}>
+          <option value="">— Sin templo asociado —</option>
+          {templos.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
+        </Sel>
+        <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
+          <Btn variant="primary" icon="check" onClick={crear} loading={guardando}>Crear y abrir</Btn>
+          <Btn variant="ghost" onClick={onCancel}>Cancelar</Btn>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DetalleSesion({ sesion, onBack }) {
+  const { toast } = useApp();
+  const isMobile = useIsMobile();
+  const [sesionData, setSesionData] = useState(sesion);
+  const [tab, setTab] = useState("presentes"); // presentes | temas | acta
+  const [cargos, setCargos] = useState([]);
+  const [grupos, setGrupos] = useState([]);
+  const [miembrosOficiales, setMiembrosOficiales] = useState([]);
+  const [asistentes, setAsistentes] = useState([]); // {id, miembro_id, pin, miembro:{...}}
+  const [temas, setTemas] = useState([]);
+  const [votosPorTema, setVotosPorTema] = useState({}); // {tema_id: [votos]}
+  const [loading, setLoading] = useState(true);
+  const [mostrarPINs, setMostrarPINs] = useState(false);
+
+  const esCerrada = sesionData.estado === "cerrada";
+
+  const cargar = async () => {
+    setLoading(true);
+    try {
+      const [cx, gx, ax, tx] = await Promise.all([
+        sb.query("cargos", "?activo=eq.true&order=nombre"),
+        sb.query("grupos", "?activo=eq.true&order=nombre"),
+        sb.query("sesion_asistentes", `?sesion_id=eq.${sesion.id}&select=*,miembros(id,nombres,apellidos,foto_url)`),
+        sb.query("sesion_temas", `?sesion_id=eq.${sesion.id}&order=numero.asc`),
+      ]);
+      setCargos(cx || []);
+      setGrupos(gx || []);
+      setAsistentes(ax || []);
+      setTemas(tx || []);
+
+      // Cargar oficiales (grupo "Oficial" + "Ayudante" + "Anciano")
+      const gruposObj = (gx || []).filter(g => /oficial|ayudante|anciano/i.test(g.nombre));
+      if (gruposObj.length > 0) {
+        const idsGrupo = gruposObj.map(g => g.id).join(",");
+        const relaciones = await sb.query("miembro_grupos", `?grupo_id=in.(${idsGrupo})&activo=eq.true&select=miembro_id,grupo_id`);
+        const idsOficiales = [...new Set((relaciones || []).map(r => r.miembro_id))];
+        if (idsOficiales.length > 0) {
+          const ms = await sb.query("miembros", `?id=in.(${idsOficiales.join(",")})&estado=neq.retirado&select=id,nombres,apellidos,foto_url,estado&order=apellidos.asc,nombres.asc`);
+          // Agregar grupo_nombre para mostrar
+          const mapGrupos = {};
+          (relaciones || []).forEach(r => {
+            const g = gruposObj.find(x => x.id === r.grupo_id);
+            if (!g) return;
+            mapGrupos[r.miembro_id] = mapGrupos[r.miembro_id] || [];
+            if (!mapGrupos[r.miembro_id].includes(g.nombre)) mapGrupos[r.miembro_id].push(g.nombre);
+          });
+          setMiembrosOficiales((ms || []).map(m => ({ ...m, _grupos: mapGrupos[m.id] || [] })));
+        } else {
+          setMiembrosOficiales([]);
+        }
+      } else {
+        setMiembrosOficiales([]);
+      }
+
+      // Cargar votos para cada tema
+      if ((tx || []).length > 0) {
+        const idsTemas = tx.map(t => t.id).join(",");
+        const vs = await sb.query("sesion_votos", `?tema_id=in.(${idsTemas})&select=*`);
+        const map = {};
+        (vs || []).forEach(v => {
+          map[v.tema_id] = map[v.tema_id] || [];
+          map[v.tema_id].push(v);
+        });
+        setVotosPorTema(map);
+      } else {
+        setVotosPorTema({});
+      }
+    } catch (e) { toast("Error cargando sesión: " + e.message, "error"); }
+    setLoading(false);
+  };
+
+  useEffect(() => { cargar(); /* eslint-disable-next-line */ }, [sesion.id]);
+
+  // Marcar / desmarcar presente
+  const togglePresente = async (miembro) => {
+    const existente = asistentes.find(a => a.miembro_id === miembro.id);
+    if (existente) {
+      try {
+        await sb.delete("sesion_asistentes", existente.id);
+        setAsistentes(prev => prev.filter(a => a.id !== existente.id));
+      } catch (e) { toast("Error: " + e.message, "error"); }
+    } else {
+      try {
+        const pinsExistentes = new Set(asistentes.map(a => a.pin));
+        const pin = generarPIN(pinsExistentes);
+        const res = await sb.insert("sesion_asistentes", {
+          sesion_id: sesion.id,
+          miembro_id: miembro.id,
+          pin,
+        });
+        setAsistentes(prev => [...prev, { ...res[0], miembros: { id: miembro.id, nombres: miembro.nombres, apellidos: miembro.apellidos, foto_url: miembro.foto_url } }]);
+      } catch (e) { toast("Error: " + e.message, "error"); }
+    }
+  };
+
+  const marcarTodos = async () => {
+    const presentesIds = new Set(asistentes.map(a => a.miembro_id));
+    const faltantes = miembrosOficiales.filter(m => !presentesIds.has(m.id));
+    if (faltantes.length === 0) { toast("Ya están todos presentes", "info"); return; }
+    try {
+      const pinsExistentes = new Set(asistentes.map(a => a.pin));
+      const nuevos = [];
+      for (const m of faltantes) {
+        const pin = generarPIN(pinsExistentes);
+        pinsExistentes.add(pin);
+        nuevos.push({ sesion_id: sesion.id, miembro_id: m.id, pin });
+      }
+      const res = await sb.insert("sesion_asistentes", nuevos);
+      const mapMiembros = Object.fromEntries(miembrosOficiales.map(m => [m.id, m]));
+      setAsistentes(prev => [...prev, ...(res || []).map(a => ({
+        ...a,
+        miembros: mapMiembros[a.miembro_id] ? { id: a.miembro_id, nombres: mapMiembros[a.miembro_id].nombres, apellidos: mapMiembros[a.miembro_id].apellidos, foto_url: mapMiembros[a.miembro_id].foto_url } : null,
+      }))]);
+      toast(`${faltantes.length} oficiales marcados como presentes`, "success");
+    } catch (e) { toast("Error: " + e.message, "error"); }
+  };
+
+  const desmarcarTodos = async () => {
+    if (asistentes.length === 0) return;
+    if (!window.confirm("¿Desmarcar todos los presentes?")) return;
+    try {
+      for (const a of asistentes) await sb.delete("sesion_asistentes", a.id);
+      setAsistentes([]);
+    } catch (e) { toast("Error: " + e.message, "error"); }
+  };
+
+  const agregarTema = async () => {
+    const titulo = window.prompt("Título del tema a tratar:");
+    if (!titulo || !titulo.trim()) return;
+    const descripcion = window.prompt("Descripción (opcional):") || "";
+    try {
+      const siguiente = temas.length + 1;
+      const res = await sb.insert("sesion_temas", {
+        sesion_id: sesion.id,
+        numero: siguiente,
+        titulo: titulo.trim(),
+        descripcion: descripcion.trim() || null,
+        estado: "abierto",
+      });
+      setTemas(prev => [...prev, res[0]]);
+      toast("Tema agregado", "success");
+    } catch (e) { toast("Error: " + e.message, "error"); }
+  };
+
+  const cerrarSesion = async () => {
+    const temasAbiertos = temas.filter(t => t.estado === "abierto");
+    if (temasAbiertos.length > 0) { toast("Hay temas con votación abierta. Cerralos primero.", "warn"); return; }
+    if (!window.confirm("¿Cerrar la sesión definitivamente? No se podrán hacer más cambios.")) return;
+    try {
+      await sb.update("sesiones_oficiales", sesion.id, { estado: "cerrada", closed_at: new Date().toISOString() });
+      setSesionData(prev => ({ ...prev, estado: "cerrada" }));
+      toast("Sesión cerrada", "success");
+    } catch (e) { toast("Error: " + e.message, "error"); }
+  };
+
+  const reabrirSesion = async () => {
+    if (!window.confirm("¿Reabrir la sesión?")) return;
+    try {
+      await sb.update("sesiones_oficiales", sesion.id, { estado: "abierta", closed_at: null });
+      setSesionData(prev => ({ ...prev, estado: "abierta" }));
+      toast("Sesión reabierta", "success");
+    } catch (e) { toast("Error: " + e.message, "error"); }
+  };
+
+  const generarActaPDF = () => {
+    if (typeof window.jspdf === "undefined") { toast("Librería PDF no cargada aún, reintenta en unos segundos", "warn"); return; }
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF();
+    const pageW = doc.internal.pageSize.getWidth();
+    let y = 20;
+
+    // Encabezado
+    doc.setFontSize(10);
+    doc.text("Iglesia Evangélica Unión Pentecostal", pageW / 2, y, { align: "center" });
+    y += 5;
+    doc.setFontSize(14);
+    doc.setFont(undefined, "bold");
+    doc.text("ACTA DE SESIÓN OFICIAL", pageW / 2, y, { align: "center" });
+    y += 8;
+
+    // Datos de la sesión
+    doc.setFontSize(11);
+    doc.setFont(undefined, "normal");
+    doc.text(`Título: ${sesionData.titulo}`, 20, y); y += 6;
+    doc.text(`Fecha: ${fmtDate(sesionData.fecha)}`, 20, y); y += 6;
+    if (sesionData.lugar) { doc.text(`Lugar: ${sesionData.lugar}`, 20, y); y += 6; }
+    if (sesionData.templos?.nombre) { doc.text(`Templo: ${sesionData.templos.nombre}`, 20, y); y += 6; }
+    if (sesionData.moderador) { doc.text(`Moderador: ${sesionData.moderador}`, 20, y); y += 6; }
+    y += 4;
+
+    // Oficiales presentes
+    doc.setFont(undefined, "bold");
+    doc.text(`Oficiales presentes (${asistentes.length}):`, 20, y); y += 6;
+    doc.setFont(undefined, "normal");
+    doc.setFontSize(10);
+    const nombresPresentes = asistentes.map(a => `${a.miembros?.apellidos || ""}, ${a.miembros?.nombres || ""}`).sort();
+    nombresPresentes.forEach((n, i) => {
+      doc.text(`${i + 1}. ${n}`, 24, y);
+      y += 5;
+      if (y > 270) { doc.addPage(); y = 20; }
+    });
+    y += 4;
+
+    // Temas
+    doc.setFontSize(11);
+    doc.setFont(undefined, "bold");
+    doc.text("TEMAS TRATADOS Y VOTACIONES", 20, y); y += 7;
+
+    temas.forEach(t => {
+      if (y > 240) { doc.addPage(); y = 20; }
+      const votos = votosPorTema[t.id] || [];
+      doc.setFont(undefined, "bold");
+      doc.setFontSize(11);
+      doc.text(`Tema ${t.numero}: ${t.titulo}`, 20, y); y += 6;
+      if (t.descripcion) {
+        doc.setFont(undefined, "normal");
+        doc.setFontSize(10);
+        const lines = doc.splitTextToSize(t.descripcion, pageW - 40);
+        lines.forEach(l => { doc.text(l, 20, y); y += 5; });
+      }
+      doc.setFontSize(10);
+      doc.setFont(undefined, "normal");
+      doc.text(`Votos a favor: ${t.votos_si}   Votos en contra: ${t.votos_no}   Abstenciones: ${t.votos_abstencion}`, 20, y); y += 6;
+      if (t.resolucion) {
+        doc.setFont(undefined, "bold");
+        const resTxt = { aprobado: "APROBADO", rechazado: "RECHAZADO", empate: "EMPATE (pendiente de resolución)" }[t.resolucion] || "";
+        doc.text(`Resolución: ${resTxt}`, 20, y); y += 7;
+      }
+      doc.setFont(undefined, "normal");
+      y += 2;
+    });
+
+    // Firma
+    if (y > 240) { doc.addPage(); y = 20; }
+    y += 15;
+    doc.setFontSize(10);
+    doc.text("_______________________________", pageW / 2, y, { align: "center" }); y += 5;
+    doc.text(sesionData.moderador || "Moderador", pageW / 2, y, { align: "center" }); y += 5;
+    doc.setFontSize(9);
+    doc.text("Moderador de la sesión", pageW / 2, y, { align: "center" });
+
+    const filename = `Acta_${sesionData.fecha}_${sesionData.titulo.replace(/\s+/g, "_").substring(0, 40)}.pdf`;
+    doc.save(filename);
+  };
+
+  if (loading) return <div><SectionHeader title="Cargando..." icon="loader-2" role="pro" action={<Btn variant="ghost" icon="arrow-left" onClick={onBack}>Volver</Btn>} /><Spinner /></div>;
+
+  const urlVotacion = `${window.location.origin}${window.location.pathname}?votar=${sesion.id}`;
+
+  return (
+    <div>
+      <SectionHeader
+        title={sesionData.titulo}
+        icon="gavel"
+        role="pro"
+        action={
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <Btn variant="ghost" icon="arrow-left" onClick={onBack} small={isMobile}>Volver</Btn>
+            {!esCerrada && <Btn variant="danger" icon="lock" onClick={cerrarSesion} small={isMobile}>Cerrar sesión</Btn>}
+            {esCerrada && <Btn variant="warning" icon="lock-open" onClick={reabrirSesion} small={isMobile}>Reabrir</Btn>}
+            <Btn variant="primary" icon="file-download" onClick={generarActaPDF} small={isMobile}>Acta PDF</Btn>
+          </div>
+        }
+      />
+
+      <div style={{ display: "flex", gap: 8, marginBottom: 16, flexWrap: "wrap", fontSize: 13, color: "var(--text-secondary)" }}>
+        <span><i className="ti ti-calendar" /> {fmtDate(sesionData.fecha)}</span>
+        {sesionData.lugar && <span>· <i className="ti ti-map-pin" /> {sesionData.lugar}</span>}
+        {sesionData.moderador && <span>· <i className="ti ti-user" /> {sesionData.moderador}</span>}
+        <Badge label={esCerrada ? "Cerrada" : "En curso"} role={esCerrada ? "accent" : "success"} />
+      </div>
+
+      {/* Tabs */}
+      <div style={{ display: "flex", gap: 4, marginBottom: 16, borderBottom: "0.5px solid var(--border)" }}>
+        {[
+          { id: "presentes", label: `Presentes (${asistentes.length})`, icon: "users" },
+          { id: "temas", label: `Temas (${temas.length})`, icon: "list-check" },
+          { id: "acta", label: "Resumen", icon: "clipboard-text" },
+        ].map(t => (
+          <button key={t.id} onClick={() => setTab(t.id)} style={{ padding: "10px 16px", border: "none", background: "none", cursor: "pointer", fontSize: 13, fontWeight: 500, color: tab === t.id ? "var(--text-pro)" : "var(--text-muted)", borderBottom: tab === t.id ? "2px solid var(--text-pro)" : "2px solid transparent" }}>
+            <i className={`ti ti-${t.icon}`} style={{ marginRight: 6 }} /> {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB PRESENTES */}
+      {tab === "presentes" && (
+        <div>
+          <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap", alignItems: "center" }}>
+            {!esCerrada && <>
+              <Btn variant="success" icon="checks" small onClick={marcarTodos}>Marcar todos</Btn>
+              <Btn variant="danger" icon="x" small onClick={desmarcarTodos}>Desmarcar todos</Btn>
+            </>}
+            <Btn variant="secondary" icon={mostrarPINs ? "eye-off" : "eye"} small onClick={() => setMostrarPINs(v => !v)}>
+              {mostrarPINs ? "Ocultar PINs" : "Mostrar PINs"}
+            </Btn>
+            <span style={{ marginLeft: "auto", fontSize: 13, color: "var(--text-muted)" }}>
+              {asistentes.length} de {miembrosOficiales.length} oficiales/ayudantes/ancianos
+            </span>
+          </div>
+
+          {mostrarPINs && asistentes.length > 0 && (
+            <div style={{ background: "var(--bg-pro)", border: "0.5px solid var(--border-pro)", borderRadius: 10, padding: 14, marginBottom: 14 }}>
+              <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 8 }}>
+                <i className="ti ti-key" /> PINs para votación por celular
+              </div>
+              <div style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 10 }}>
+                Comparte este link con los oficiales: <br />
+                <code style={{ background: "var(--surface-2)", padding: "4px 8px", borderRadius: 4, fontSize: 11, wordBreak: "break-all" }}>{urlVotacion}</code>
+                <button onClick={() => { navigator.clipboard.writeText(urlVotacion); toast("Link copiado", "success"); }} style={{ marginLeft: 8, background: "none", border: "none", cursor: "pointer", color: "var(--text-pro)" }}>
+                  <i className="ti ti-copy" /> copiar
+                </button>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: 6 }}>
+                {asistentes.map(a => (
+                  <div key={a.id} style={{ background: "var(--surface-2)", padding: "6px 10px", borderRadius: 6, fontSize: 12, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span>{a.miembros?.apellidos}, {a.miembros?.nombres}</span>
+                    <strong style={{ color: "var(--text-pro)", fontFamily: "monospace", fontSize: 14 }}>{a.pin}</strong>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(260px, 1fr))", gap: 8 }}>
+            {miembrosOficiales.map(m => {
+              const presente = asistentes.find(a => a.miembro_id === m.id);
+              return (
+                <div
+                  key={m.id}
+                  onClick={() => !esCerrada && togglePresente(m)}
+                  style={{
+                    display: "flex", alignItems: "center", gap: 10, padding: "10px 12px",
+                    background: presente ? "var(--bg-success)" : "var(--surface-1)",
+                    border: `0.5px solid ${presente ? "var(--border-success)" : "var(--border)"}`,
+                    borderRadius: 8, cursor: esCerrada ? "default" : "pointer",
+                  }}
+                >
+                  <div style={{ width: 20, height: 20, borderRadius: 4, border: `1.5px solid ${presente ? "var(--text-success)" : "var(--border-strong)"}`, background: presente ? "var(--text-success)" : "transparent", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                    {presente && <i className="ti ti-check" style={{ fontSize: 14, color: "white" }} />}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {m.apellidos}, {m.nombres}
+                    </div>
+                    <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{m._grupos.join(" · ")}</div>
+                  </div>
+                  {presente && mostrarPINs && (
+                    <span style={{ fontFamily: "monospace", fontWeight: 600, color: "var(--text-pro)", fontSize: 13 }}>{presente.pin}</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {miembrosOficiales.length === 0 && (
+            <div style={{ textAlign: "center", padding: 32, color: "var(--text-muted)", background: "var(--surface-1)", borderRadius: 10 }}>
+              No hay miembros en los grupos "Oficial", "Ayudante" ni "Anciano". Agregalos en el módulo Miembros.
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB TEMAS */}
+      {tab === "temas" && (
+        <div>
+          {!esCerrada && (
+            <div style={{ marginBottom: 14 }}>
+              <Btn variant="primary" icon="plus" onClick={agregarTema}>Agregar tema</Btn>
+            </div>
+          )}
+          {temas.length === 0 ? (
+            <div style={{ textAlign: "center", padding: 48, color: "var(--text-muted)", background: "var(--surface-1)", borderRadius: 12, border: "0.5px solid var(--border)" }}>
+              <i className="ti ti-list" style={{ fontSize: 42, display: "block", marginBottom: 8, opacity: 0.4 }} />
+              No hay temas tratados todavía
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              {temas.map(t => (
+                <TemaCard
+                  key={t.id}
+                  tema={t}
+                  asistentes={asistentes}
+                  votos={votosPorTema[t.id] || []}
+                  esCerrada={esCerrada}
+                  onReload={cargar}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB ACTA / RESUMEN */}
+      {tab === "acta" && (
+        <div style={{ background: "var(--surface-1)", borderRadius: 12, border: "0.5px solid var(--border)", padding: 20 }}>
+          <h3 style={{ margin: "0 0 14px", fontSize: 16 }}>Resumen de la sesión</h3>
+          <div style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 14 }}>
+            <div>📅 <strong>Fecha:</strong> {fmtDate(sesionData.fecha)}</div>
+            {sesionData.lugar && <div>📍 <strong>Lugar:</strong> {sesionData.lugar}</div>}
+            {sesionData.moderador && <div>👤 <strong>Moderador:</strong> {sesionData.moderador}</div>}
+            <div>👥 <strong>Oficiales presentes:</strong> {asistentes.length}</div>
+            <div>📋 <strong>Temas tratados:</strong> {temas.length}</div>
+          </div>
+
+          <h4 style={{ margin: "14px 0 8px", fontSize: 14 }}>Resoluciones</h4>
+          {temas.length === 0 ? (
+            <div style={{ color: "var(--text-muted)", fontSize: 13 }}>Sin temas</div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {temas.map(t => (
+                <div key={t.id} style={{ padding: "10px 12px", border: "0.5px solid var(--border)", borderRadius: 8, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 500 }}>{t.numero}. {t.titulo}</div>
+                    <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
+                      Sí: {t.votos_si} · No: {t.votos_no} · Abst.: {t.votos_abstencion}
+                    </div>
+                  </div>
+                  {t.resolucion ? <Badge label={RES_LABEL[t.resolucion]} role={RES_ROLE[t.resolucion]} /> : <Badge label="Pendiente" role="warning" />}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div style={{ marginTop: 16 }}>
+            <Btn variant="primary" icon="file-download" onClick={generarActaPDF}>Descargar Acta PDF</Btn>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TemaCard({ tema, asistentes, votos, esCerrada, onReload }) {
+  const { toast } = useApp();
+  const [guardandoId, setGuardandoId] = useState(null);
+  const temaCerrado = tema.estado === "cerrado";
+
+  const votoDe = (miembroId) => votos.find(v => v.miembro_id === miembroId)?.voto || null;
+
+  const registrarVoto = async (miembro_id, voto) => {
+    setGuardandoId(miembro_id);
+    try {
+      const existente = votos.find(v => v.miembro_id === miembro_id);
+      if (existente) {
+        if (existente.voto === voto) {
+          // Deseleccionar
+          await sb.delete("sesion_votos", existente.id);
+        } else {
+          await sb.update("sesion_votos", existente.id, { voto, metodo: "moderador" });
+        }
+      } else {
+        await sb.insert("sesion_votos", {
+          tema_id: tema.id,
+          miembro_id,
+          voto,
+          metodo: "moderador",
+        });
+      }
+      await onReload();
+    } catch (e) { toast("Error: " + e.message, "error"); }
+    setGuardandoId(null);
+  };
+
+  const cerrarVotacion = async () => {
+    if (!window.confirm("¿Cerrar la votación de este tema? Se calculará la resolución.")) return;
+    try {
+      const si = votos.filter(v => v.voto === "si").length;
+      const no = votos.filter(v => v.voto === "no").length;
+      const abs = votos.filter(v => v.voto === "abstencion").length;
+      const resolucion = calcularResolucion(si, no, abs);
+      await sb.update("sesion_temas", tema.id, {
+        estado: "cerrado",
+        votos_si: si, votos_no: no, votos_abstencion: abs,
+        resolucion,
+        closed_at: new Date().toISOString(),
+      });
+      await onReload();
+      toast(`Votación cerrada: ${RES_LABEL[resolucion]}`, "success");
+    } catch (e) { toast("Error: " + e.message, "error"); }
+  };
+
+  const reabrirVotacion = async () => {
+    try {
+      await sb.update("sesion_temas", tema.id, { estado: "abierto", resolucion: null, closed_at: null });
+      await onReload();
+    } catch (e) { toast("Error: " + e.message, "error"); }
+  };
+
+  const eliminarTema = async () => {
+    if (!window.confirm("¿Eliminar este tema y todos sus votos?")) return;
+    try {
+      await sb.delete("sesion_temas", tema.id);
+      await onReload();
+      toast("Tema eliminado", "success");
+    } catch (e) { toast("Error: " + e.message, "error"); }
+  };
+
+  const si = votos.filter(v => v.voto === "si").length;
+  const no = votos.filter(v => v.voto === "no").length;
+  const abs = votos.filter(v => v.voto === "abstencion").length;
+  const pendientes = asistentes.length - votos.length;
+
+  return (
+    <div style={{ background: "var(--surface-1)", border: "0.5px solid var(--border)", borderRadius: 12, overflow: "hidden" }}>
+      {/* Header del tema */}
+      <div style={{ padding: "14px 16px", borderBottom: "0.5px solid var(--border)", background: "var(--surface-2)" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+              <span style={{ background: "var(--bg-pro)", color: "var(--text-pro)", fontSize: 11, fontWeight: 600, padding: "2px 8px", borderRadius: 10 }}>TEMA {tema.numero}</span>
+              {temaCerrado && tema.resolucion && <Badge label={RES_LABEL[tema.resolucion]} role={RES_ROLE[tema.resolucion]} />}
+              {!temaCerrado && <Badge label="Votación abierta" role="success" />}
+            </div>
+            <div style={{ fontSize: 15, fontWeight: 500 }}>{tema.titulo}</div>
+            {tema.descripcion && <div style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 4 }}>{tema.descripcion}</div>}
+          </div>
+          <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+            {!esCerrada && !temaCerrado && <Btn small variant="success" icon="check" onClick={cerrarVotacion}>Cerrar votación</Btn>}
+            {!esCerrada && temaCerrado && <Btn small variant="warning" icon="lock-open" onClick={reabrirVotacion}>Reabrir</Btn>}
+            {!esCerrada && <Btn small variant="ghost" icon="trash" onClick={eliminarTema}></Btn>}
+          </div>
+        </div>
+        {/* Contador en vivo */}
+        <div style={{ display: "flex", gap: 10, marginTop: 10, fontSize: 12, flexWrap: "wrap" }}>
+          <span style={{ background: "var(--bg-success)", color: "var(--text-success)", padding: "4px 10px", borderRadius: 6, fontWeight: 500 }}>✓ Sí: {si}</span>
+          <span style={{ background: "var(--bg-danger)", color: "var(--text-danger)", padding: "4px 10px", borderRadius: 6, fontWeight: 500 }}>✗ No: {no}</span>
+          <span style={{ background: "var(--bg-warning)", color: "var(--text-warning)", padding: "4px 10px", borderRadius: 6, fontWeight: 500 }}>− Abstención: {abs}</span>
+          {!temaCerrado && <span style={{ color: "var(--text-muted)", padding: "4px 10px" }}>Pendientes: {pendientes}</span>}
+        </div>
+      </div>
+
+      {/* Lista de oficiales con botones de voto */}
+      {asistentes.length === 0 ? (
+        <div style={{ padding: 24, textAlign: "center", color: "var(--text-muted)", fontSize: 13 }}>
+          No hay oficiales presentes. Marca los presentes en la pestaña "Presentes".
+        </div>
+      ) : (
+        <div style={{ padding: 10 }}>
+          {asistentes.map(a => {
+            const vActual = votoDe(a.miembro_id);
+            const esteGuardando = guardandoId === a.miembro_id;
+            const BtnVoto = ({ val, label, color, icon }) => {
+              const activo = vActual === val;
+              return (
+                <button
+                  onClick={() => !esCerrada && !temaCerrado && registrarVoto(a.miembro_id, val)}
+                  disabled={esCerrada || temaCerrado || esteGuardando}
+                  style={{
+                    flex: 1, padding: "8px 4px", fontSize: 12, fontWeight: 500,
+                    background: activo ? `var(--bg-${color})` : "transparent",
+                    color: activo ? `var(--text-${color})` : "var(--text-muted)",
+                    border: `1px solid ${activo ? `var(--border-${color})` : "var(--border)"}`,
+                    borderRadius: 6, cursor: (esCerrada || temaCerrado) ? "default" : "pointer",
+                    display: "flex", alignItems: "center", justifyContent: "center", gap: 4,
+                  }}
+                >
+                  <i className={`ti ti-${icon}`} style={{ fontSize: 14 }} /> {label}
+                </button>
+              );
+            };
+            return (
+              <div key={a.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 8px", borderBottom: "0.5px solid var(--border)" }}>
+                <div style={{ flex: "0 0 180px", fontSize: 13, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {a.miembros?.apellidos}, {a.miembros?.nombres}
+                </div>
+                <div style={{ display: "flex", gap: 4, flex: 1 }}>
+                  <BtnVoto val="si" label="Sí" color="success" icon="check" />
+                  <BtnVoto val="no" label="No" color="danger" icon="x" />
+                  <BtnVoto val="abstencion" label="Abst." color="warning" icon="minus" />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+// PÁGINA PÚBLICA: Votación por PIN
+// ─────────────────────────────────────────────────────────────
+function VotacionPublica({ sesionId }) {
+  const [sesion, setSesion] = useState(null);
+  const [asistente, setAsistente] = useState(null); // {id, miembro_id, pin, miembros}
+  const [temas, setTemas] = useState([]);
+  const [misVotos, setMisVotos] = useState({}); // {tema_id: 'si'|'no'|'abstencion'}
+  const [pin, setPin] = useState("");
+  const [pinError, setPinError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [msg, setMsg] = useState("");
+
+  const cargar = async () => {
+    setLoading(true);
+    try {
+      const sx = await sb.query("sesiones_oficiales", `?id=eq.${sesionId}&select=*`);
+      if (!sx || sx.length === 0) {
+        setMsg("Sesión no encontrada");
+        setLoading(false);
+        return;
+      }
+      setSesion(sx[0]);
+
+      if (asistente) {
+        const tx = await sb.query("sesion_temas", `?sesion_id=eq.${sesionId}&order=numero.asc`);
+        setTemas(tx || []);
+        const vx = await sb.query("sesion_votos", `?miembro_id=eq.${asistente.miembro_id}&tema_id=in.(${(tx || []).map(t => t.id).join(",") || "00000000-0000-0000-0000-000000000000"})`);
+        const map = {};
+        (vx || []).forEach(v => { map[v.tema_id] = v; });
+        setMisVotos(map);
+      }
+    } catch (e) { setMsg("Error: " + e.message); }
+    setLoading(false);
+  };
+
+  useEffect(() => { cargar(); /* eslint-disable-next-line */ }, [sesionId, asistente?.id]);
+
+  // Auto-refresh cada 10s si está logueado (para ver temas nuevos)
+  useEffect(() => {
+    if (!asistente) return;
+    const id = setInterval(() => { cargar(); }, 10000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line
+  }, [asistente?.id]);
+
+  const ingresarPIN = async () => {
+    setPinError("");
+    if (!pin || pin.length < 3) { setPinError("Ingresa tu PIN"); return; }
+    try {
+      const ax = await sb.query("sesion_asistentes", `?sesion_id=eq.${sesionId}&pin=eq.${pin}&select=*,miembros(id,nombres,apellidos)`);
+      if (!ax || ax.length === 0) { setPinError("PIN incorrecto"); return; }
+      setAsistente(ax[0]);
+    } catch (e) { setPinError("Error: " + e.message); }
+  };
+
+  const votar = async (tema, voto) => {
+    try {
+      const existente = misVotos[tema.id];
+      if (existente) {
+        if (existente.voto === voto) return;
+        await sb.update("sesion_votos", existente.id, { voto, metodo: "pin" });
+      } else {
+        await sb.insert("sesion_votos", {
+          tema_id: tema.id, miembro_id: asistente.miembro_id,
+          voto, metodo: "pin",
+        });
+      }
+      await cargar();
+    } catch (e) { alert("Error: " + e.message); }
+  };
+
+  if (loading) return (
+    <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg)" }}>
+      <Spinner />
+    </div>
+  );
+
+  if (msg || !sesion) return (
+    <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, background: "var(--bg)" }}>
+      <div style={{ background: "var(--surface-1)", padding: 30, borderRadius: 14, border: "0.5px solid var(--border)", textAlign: "center", maxWidth: 400 }}>
+        <i className="ti ti-alert-triangle" style={{ fontSize: 40, color: "var(--text-warning)", display: "block", marginBottom: 12 }} />
+        <div style={{ fontSize: 15 }}>{msg || "Sesión no disponible"}</div>
+      </div>
+    </div>
+  );
+
+  // Pantalla de PIN
+  if (!asistente) {
+    return (
+      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, background: "var(--bg)" }}>
+        <div style={{ background: "var(--surface-1)", padding: 28, borderRadius: 14, border: "0.5px solid var(--border)", maxWidth: 400, width: "100%", boxSizing: "border-box" }}>
+          <div style={{ textAlign: "center", marginBottom: 20 }}>
+            <div style={{ width: 54, height: 54, background: "var(--bg-pro)", borderRadius: 14, display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 12 }}>
+              <i className="ti ti-gavel" style={{ fontSize: 28, color: "var(--text-pro)" }} />
+            </div>
+            <h2 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 500 }}>{sesion.titulo}</h2>
+            <div style={{ fontSize: 13, color: "var(--text-muted)" }}>{fmtDate(sesion.fecha)}</div>
+          </div>
+          <label style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 6, display: "block" }}>Ingresa tu PIN de 4 dígitos</label>
+          <input
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            maxLength={6}
+            value={pin}
+            onChange={e => setPin(e.target.value.replace(/\D/g, ""))}
+            onKeyDown={e => e.key === "Enter" && ingresarPIN()}
+            autoFocus
+            style={{ width: "100%", boxSizing: "border-box", padding: "14px 16px", fontSize: 24, textAlign: "center", letterSpacing: 8, fontFamily: "monospace", border: "1px solid var(--border-strong)", borderRadius: 10 }}
+          />
+          {pinError && <div style={{ color: "var(--text-danger)", fontSize: 13, marginTop: 8 }}>{pinError}</div>}
+          <Btn variant="primary" onClick={ingresarPIN} style={{ width: "100%", marginTop: 14, justifyContent: "center", padding: "12px 16px", fontSize: 15 }}>
+            Ingresar
+          </Btn>
+          {sesion.estado === "cerrada" && <div style={{ textAlign: "center", marginTop: 12, fontSize: 12, color: "var(--text-muted)" }}>⚠️ Esta sesión está cerrada</div>}
+        </div>
+      </div>
+    );
+  }
+
+  // Pantalla de votación
+  const temasAbiertos = temas.filter(t => t.estado === "abierto");
+  const temaActual = temasAbiertos[0];
+  const yaVoteActual = temaActual && misVotos[temaActual.id];
+
+  return (
+    <div style={{ minHeight: "100vh", background: "var(--bg)", padding: 16 }}>
+      <div style={{ maxWidth: 520, margin: "0 auto" }}>
+        {/* Header */}
+        <div style={{ background: "var(--surface-1)", padding: 16, borderRadius: 12, border: "0.5px solid var(--border)", marginBottom: 14, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div>
+            <div style={{ fontSize: 15, fontWeight: 500 }}>{asistente.miembros?.nombres} {asistente.miembros?.apellidos}</div>
+            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{sesion.titulo}</div>
+          </div>
+          <button onClick={() => { setAsistente(null); setPin(""); }} style={{ background: "none", border: "0.5px solid var(--border)", borderRadius: 6, padding: "6px 10px", cursor: "pointer", fontSize: 12, color: "var(--text-muted)" }}>
+            Salir
+          </button>
+        </div>
+
+        {temas.length === 0 && (
+          <div style={{ background: "var(--surface-1)", padding: 30, borderRadius: 12, border: "0.5px solid var(--border)", textAlign: "center", color: "var(--text-muted)" }}>
+            <i className="ti ti-hourglass" style={{ fontSize: 36, display: "block", marginBottom: 10, opacity: 0.4 }} />
+            <div style={{ fontSize: 14 }}>Esperando que inicien un tema...</div>
+            <div style={{ fontSize: 12, marginTop: 6 }}>Se actualiza automáticamente cada 10 segundos</div>
+          </div>
+        )}
+
+        {temaActual && (
+          <div style={{ background: "var(--surface-1)", padding: 20, borderRadius: 12, border: "0.5px solid var(--border)", marginBottom: 14 }}>
+            <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-pro)", marginBottom: 8, letterSpacing: 1 }}>TEMA {temaActual.numero} — EN VOTACIÓN</div>
+            <div style={{ fontSize: 17, fontWeight: 500, marginBottom: 6 }}>{temaActual.titulo}</div>
+            {temaActual.descripcion && <div style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 14 }}>{temaActual.descripcion}</div>}
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 14 }}>
+              {[
+                { val: "si", label: "SÍ (a favor)", icon: "check", color: "success" },
+                { val: "no", label: "NO (en contra)", icon: "x", color: "danger" },
+                { val: "abstencion", label: "ABSTENERSE", icon: "minus", color: "warning" },
+              ].map(opt => {
+                const activo = yaVoteActual?.voto === opt.val;
+                return (
+                  <button
+                    key={opt.val}
+                    onClick={() => votar(temaActual, opt.val)}
+                    style={{
+                      padding: "16px 18px", fontSize: 16, fontWeight: 500,
+                      background: activo ? `var(--bg-${opt.color})` : "var(--surface-2)",
+                      color: activo ? `var(--text-${opt.color})` : "var(--text-primary)",
+                      border: `2px solid ${activo ? `var(--border-${opt.color})` : "var(--border)"}`,
+                      borderRadius: 10, cursor: "pointer",
+                      display: "flex", alignItems: "center", justifyContent: "center", gap: 10,
+                    }}
+                  >
+                    <i className={`ti ti-${opt.icon}`} style={{ fontSize: 20 }} /> {opt.label}
+                    {activo && <i className="ti ti-check" style={{ fontSize: 16, marginLeft: "auto" }} />}
+                  </button>
+                );
+              })}
+            </div>
+            {yaVoteActual && <div style={{ fontSize: 12, color: "var(--text-success)", textAlign: "center", marginTop: 12 }}>✓ Tu voto fue registrado. Podés cambiarlo hasta que cierren la votación.</div>}
+          </div>
+        )}
+
+        {temasAbiertos.length === 0 && temas.length > 0 && (
+          <div style={{ background: "var(--surface-1)", padding: 20, borderRadius: 12, border: "0.5px solid var(--border)", textAlign: "center", color: "var(--text-muted)" }}>
+            <i className="ti ti-check-circle" style={{ fontSize: 36, display: "block", marginBottom: 10, color: "var(--text-success)" }} />
+            <div style={{ fontSize: 14 }}>No hay temas abiertos en este momento</div>
+          </div>
+        )}
+
+        {/* Temas cerrados con resultado */}
+        {temas.filter(t => t.estado === "cerrado").length > 0 && (
+          <div style={{ marginTop: 16 }}>
+            <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)", marginBottom: 8, letterSpacing: 1 }}>TEMAS TRATADOS</div>
+            {temas.filter(t => t.estado === "cerrado").map(t => (
+              <div key={t.id} style={{ background: "var(--surface-1)", padding: 12, borderRadius: 10, border: "0.5px solid var(--border)", marginBottom: 8, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: 13, fontWeight: 500 }}>{t.numero}. {t.titulo}</div>
+                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Sí: {t.votos_si} · No: {t.votos_no} · Abst.: {t.votos_abstencion}</div>
+                </div>
+                {t.resolucion && <Badge label={RES_LABEL[t.resolucion]} role={RES_ROLE[t.resolucion]} />}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
 // MÓDULO VISITAS (Cartas de presentación y recomendación)
 // ─────────────────────────────────────────────────────────────
 function ModuloVisitas() {
@@ -6083,7 +7038,14 @@ export default function App() {
     //   ?publico=1              → entra a Reportes
     //   ?publico=reportes       → entra a Reportes
     //   ?publico=estadisticas   → entra a Estadísticas de Tareas
+    //   ?votar=<sesion_id>      → página pública de votación con PIN
     const params = new URLSearchParams(window.location.search);
+    const votar = params.get("votar");
+    if (votar) {
+      // Página de votación: no necesita login, no toca setUsuario
+      setCheckingSession(false);
+      return;
+    }
     const publico = params.get("publico");
     if (publico) {
       const paginaMap = { "1": "reportes", "reportes": "reportes", "estadisticas": "estadisticas_tareas", "estadisticas_tareas": "estadisticas_tareas" };
@@ -6124,6 +7086,17 @@ export default function App() {
     </div>
   );
 
+  // Página pública de votación por PIN (?votar=<sesion_id>)
+  const paramsVotar = new URLSearchParams(window.location.search).get("votar");
+  if (paramsVotar) {
+    return (
+      <AppCtx.Provider value={{ usuario: null, toast, isOnline }}>
+        <VotacionPublica sesionId={paramsVotar} />
+        {toastData && <Toast key={toastData.key} msg={toastData.msg} type={toastData.type} onClose={() => setToastData(null)} />}
+      </AppCtx.Provider>
+    );
+  }
+
   if (!usuario) return (
     <AppCtx.Provider value={{ usuario: null, toast, isOnline }}>
       <LoginPage onLogin={setUsuario} onPublicAccess={handlePublicAccess} />
@@ -6131,7 +7104,7 @@ export default function App() {
     </AppCtx.Provider>
   );
 
-  const PAGES = { dashboard: Dashboard, miembros: ModuloMiembros, asistencia: ModuloAsistencia, historial: ModuloHistorial, tareas: ModuloTareas, estadisticas_tareas: ModuloEstadisticasTareas, diagramacion: ModuloDiagramacion, visitas: ModuloVisitas, legajos: ModuloLegajos, reportes: ModuloReportes, config: ModuloConfig };
+  const PAGES = { dashboard: Dashboard, miembros: ModuloMiembros, asistencia: ModuloAsistencia, historial: ModuloHistorial, tareas: ModuloTareas, estadisticas_tareas: ModuloEstadisticasTareas, diagramacion: ModuloDiagramacion, sesiones: ModuloSesionesOficiales, visitas: ModuloVisitas, legajos: ModuloLegajos, reportes: ModuloReportes, config: ModuloConfig };
   const PageComp = PAGES[page] || Dashboard;
   const currentNav = NAV_ITEMS.find(n => n.id === page);
 
