@@ -5079,7 +5079,7 @@ function DetalleSesion({ sesion, onBack }) {
         ...a,
         miembros: mapMiembros[a.miembro_id] ? { id: a.miembro_id, nombres: mapMiembros[a.miembro_id].nombres, apellidos: mapMiembros[a.miembro_id].apellidos, foto_url: mapMiembros[a.miembro_id].foto_url } : null,
       }))]);
-      toast(`${faltantes.length} oficiales marcados como presentes`, "success");
+      toast(`${faltantes.length} participantes marcados como presentes`, "success");
     } catch (e) { toast("Error: " + e.message, "error"); }
   };
 
@@ -5131,7 +5131,7 @@ function DetalleSesion({ sesion, onBack }) {
   };
 
   const eliminarSesion = async () => {
-    const msg = `¿ELIMINAR definitivamente esta sesión?\n\n"${sesionData.titulo}"\n\nSe borrarán también todos sus temas, votos y oficiales presentes.\n\nEsta acción NO se puede deshacer.`;
+    const msg = `¿ELIMINAR definitivamente esta sesión?\n\n"${sesionData.titulo}"\n\nSe borrarán también todos sus temas, votos y participantes presentes.\n\nEsta acción NO se puede deshacer.`;
     if (!window.confirm(msg)) return;
     // Confirmación extra escribiendo "ELIMINAR"
     const confirm2 = window.prompt('Para confirmar escribí: ELIMINAR');
@@ -5223,9 +5223,9 @@ function DetalleSesion({ sesion, onBack }) {
     if (sesionData.moderador) { doc.text(`Moderador: ${sesionData.moderador}`, 20, y); y += 6; }
     y += 4;
 
-    // Oficiales presentes (en párrafo compacto, separados por coma)
+    // Participantes presentes (en párrafo compacto, separados por coma)
     doc.setFont(undefined, "bold");
-    doc.text(`Oficiales presentes (${asistentes.length}):`, 20, y); y += 5;
+    doc.text(`Participantes presentes (${asistentes.length}):`, 20, y); y += 5;
     doc.setFont(undefined, "normal");
     doc.setFontSize(10);
     const nombresPresentes = asistentes.map(a => `${a.miembros?.apellidos || ""}, ${a.miembros?.nombres || ""}`).sort();
@@ -5299,7 +5299,7 @@ function DetalleSesion({ sesion, onBack }) {
           doc.setTextColor(0, 0, 0);
           doc.setFont(undefined, "normal");
           // Párrafo compacto separado por · para ahorrar espacio
-          const nombres = votosDelTipo.map(v => mapAsist[v.miembro_id] || "(oficial no identificado)").sort();
+          const nombres = votosDelTipo.map(v => mapAsist[v.miembro_id] || "(participante no identificado)").sort();
           const parrafo = nombres.join(" · ");
           const lineas = doc.splitTextToSize(parrafo, pageW - 50);
           lineas.forEach(l => {
@@ -5309,7 +5309,7 @@ function DetalleSesion({ sesion, onBack }) {
           y += 2;
         });
 
-        // Oficiales que no votaron
+        // Participantes que no votaron
         const idsVotaron = new Set(votos.map(v => v.miembro_id));
         const noVotaron = asistentes.filter(a => !idsVotaron.has(a.miembro_id));
         if (noVotaron.length > 0) {
@@ -5502,7 +5502,7 @@ function DetalleSesion({ sesion, onBack }) {
                 <i className="ti ti-key" /> PINs para votación por celular
               </div>
               <div style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 10 }}>
-                Comparte este link con los oficiales: <br />
+                Comparte este link con los participantes: <br />
                 <code style={{ background: "var(--surface-2)", padding: "4px 8px", borderRadius: 4, fontSize: 11, wordBreak: "break-all" }}>{urlVotacion}</code>
                 <button onClick={() => { navigator.clipboard.writeText(urlVotacion); toast("Link copiado", "success"); }} style={{ marginLeft: 8, background: "none", border: "none", cursor: "pointer", color: "var(--text-pro)" }}>
                   <i className="ti ti-copy" /> copiar
@@ -5551,7 +5551,7 @@ function DetalleSesion({ sesion, onBack }) {
           </div>
           {miembrosOficiales.length === 0 && (
             <div style={{ textAlign: "center", padding: 32, color: "var(--text-muted)", background: "var(--surface-1)", borderRadius: 10 }}>
-              No hay miembros en los grupos "Oficial", "Ayudante" ni "Anciano". Agregalos en el módulo Miembros.
+              No hay miembros en los grupos/cargos seleccionados. Elegí otros grupos o cargos en el filtro de arriba, o asignalos en el módulo Miembros.
             </div>
           )}
         </div>
@@ -5595,7 +5595,7 @@ function DetalleSesion({ sesion, onBack }) {
             <div>📅 <strong>Fecha:</strong> {fmtDate(sesionData.fecha)}</div>
             {sesionData.lugar && <div>📍 <strong>Lugar:</strong> {sesionData.lugar}</div>}
             {sesionData.moderador && <div>👤 <strong>Moderador:</strong> {sesionData.moderador}</div>}
-            <div>👥 <strong>Oficiales presentes:</strong> {asistentes.length}</div>
+            <div>👥 <strong>Participantes presentes:</strong> {asistentes.length}</div>
             <div>📋 <strong>Temas tratados:</strong> {temas.length}</div>
           </div>
 
