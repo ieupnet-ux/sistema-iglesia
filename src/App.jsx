@@ -5247,6 +5247,13 @@ function DetalleSesion({ sesion, onBack }) {
     temas.forEach(t => {
       if (y > 230) { doc.addPage(); y = 20; }
       const votos = votosPorTema[t.id] || [];
+      // Calcular totales en vivo (desde los votos actuales, no desde los contadores guardados)
+      const si = votos.filter(v => v.voto === "si").length;
+      const no = votos.filter(v => v.voto === "no").length;
+      const abs = votos.filter(v => v.voto === "abstencion").length;
+      // Resolución: si está cerrado usa la guardada, si está abierto calcula al momento
+      const resolucionShow = t.estado === "cerrado" ? t.resolucion : calcularResolucion(si, no, abs);
+
       doc.setFont(undefined, "bold");
       doc.setFontSize(11);
       doc.text(`Tema ${t.numero}: ${t.titulo}`, 20, y); y += 6;
@@ -5261,11 +5268,12 @@ function DetalleSesion({ sesion, onBack }) {
       }
       doc.setFontSize(10);
       doc.setFont(undefined, "normal");
-      doc.text(`Totales — A favor: ${t.votos_si}   En contra: ${t.votos_no}   Abstenciones: ${t.votos_abstencion}`, 20, y); y += 6;
-      if (t.resolucion) {
+      doc.text(`Totales — A favor: ${si}   En contra: ${no}   Abstenciones: ${abs}`, 20, y); y += 6;
+      if (resolucionShow) {
         doc.setFont(undefined, "bold");
-        const resTxt = { aprobado: "APROBADO", rechazado: "RECHAZADO", empate: "EMPATE (pendiente de resolución)" }[t.resolucion] || "";
-        doc.text(`Resolución: ${resTxt}`, 20, y); y += 7;
+        const resTxt = { aprobado: "APROBADO", rechazado: "RECHAZADO", empate: "EMPATE (pendiente de resolución)" }[resolucionShow] || "";
+        const sufijo = t.estado === "cerrado" ? "" : " (votación aún abierta)";
+        doc.text(`Resolución: ${resTxt}${sufijo}`, 20, y); y += 7;
       }
 
       // Detalle de votos individuales (agrupados por tipo)
@@ -5598,17 +5606,23 @@ function DetalleSesion({ sesion, onBack }) {
             <div style={{ color: "var(--text-muted)", fontSize: 13 }}>Sin temas</div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {temas.map(t => (
+              {temas.map(t => {
+                const vs = votosPorTema[t.id] || [];
+                const si = vs.filter(v => v.voto === "si").length;
+                const no = vs.filter(v => v.voto === "no").length;
+                const abs = vs.filter(v => v.voto === "abstencion").length;
+                return (
                 <div key={t.id} style={{ padding: "10px 12px", border: "0.5px solid var(--border)", borderRadius: 8, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <div>
                     <div style={{ fontSize: 13, fontWeight: 500 }}>{t.numero}. {t.titulo}</div>
                     <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
-                      Sí: {t.votos_si} · No: {t.votos_no} · Abst.: {t.votos_abstencion}
+                      Sí: {si} · No: {no} · Abst.: {abs}
                     </div>
                   </div>
                   {t.resolucion ? <Badge label={RES_LABEL[t.resolucion]} role={RES_ROLE[t.resolucion]} /> : <Badge label="Pendiente" role="warning" />}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
