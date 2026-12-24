@@ -5223,18 +5223,19 @@ function DetalleSesion({ sesion, onBack }) {
     if (sesionData.moderador) { doc.text(`Moderador: ${sesionData.moderador}`, 20, y); y += 6; }
     y += 4;
 
-    // Oficiales presentes
+    // Oficiales presentes (en párrafo compacto, separados por coma)
     doc.setFont(undefined, "bold");
-    doc.text(`Oficiales presentes (${asistentes.length}):`, 20, y); y += 6;
+    doc.text(`Oficiales presentes (${asistentes.length}):`, 20, y); y += 5;
     doc.setFont(undefined, "normal");
     doc.setFontSize(10);
     const nombresPresentes = asistentes.map(a => `${a.miembros?.apellidos || ""}, ${a.miembros?.nombres || ""}`).sort();
-    nombresPresentes.forEach((n, i) => {
-      doc.text(`${i + 1}. ${n}`, 24, y);
-      y += 5;
-      if (y > 270) { doc.addPage(); y = 20; }
+    const parrafoPresentes = nombresPresentes.join(" · ");
+    const lineasPresentes = doc.splitTextToSize(parrafoPresentes, pageW - 40);
+    lineasPresentes.forEach(l => {
+      if (y > 275) { doc.addPage(); y = 20; }
+      doc.text(l, 20, y); y += 4.5;
     });
-    y += 4;
+    y += 5;
 
     // Temas
     doc.setFontSize(11);
@@ -5294,18 +5295,16 @@ function DetalleSesion({ sesion, onBack }) {
           doc.setFont(undefined, "bold");
           doc.setFontSize(9);
           doc.setTextColor(g.color[0], g.color[1], g.color[2]);
-          doc.text(`${g.label} (${votosDelTipo.length}):`, 22, y); y += 4.5;
+          doc.text(`${g.label} (${votosDelTipo.length}):`, 22, y); y += 4;
           doc.setTextColor(0, 0, 0);
           doc.setFont(undefined, "normal");
-          // 2 columnas de nombres para ahorrar espacio
+          // Párrafo compacto separado por · para ahorrar espacio
           const nombres = votosDelTipo.map(v => mapAsist[v.miembro_id] || "(oficial no identificado)").sort();
-          const colW = (pageW - 50) / 2;
-          nombres.forEach((n, i) => {
+          const parrafo = nombres.join(" · ");
+          const lineas = doc.splitTextToSize(parrafo, pageW - 50);
+          lineas.forEach(l => {
             if (y > 275) { doc.addPage(); y = 20; }
-            const esPar = i % 2 === 0;
-            const xCol = esPar ? 26 : 26 + colW;
-            doc.text(`• ${n}`, xCol, y);
-            if (!esPar || i === nombres.length - 1) y += 4.5;
+            doc.text(l, 26, y); y += 4;
           });
           y += 2;
         });
@@ -5318,17 +5317,15 @@ function DetalleSesion({ sesion, onBack }) {
           doc.setFont(undefined, "bold");
           doc.setFontSize(9);
           doc.setTextColor(120, 120, 120);
-          doc.text(`NO VOTARON (${noVotaron.length}):`, 22, y); y += 4.5;
+          doc.text(`NO VOTARON (${noVotaron.length}):`, 22, y); y += 4;
           doc.setFont(undefined, "normal");
           doc.setTextColor(0, 0, 0);
           const nombres = noVotaron.map(a => `${a.miembros?.apellidos}, ${a.miembros?.nombres}`).sort();
-          const colW = (pageW - 50) / 2;
-          nombres.forEach((n, i) => {
+          const parrafo = nombres.join(" · ");
+          const lineas = doc.splitTextToSize(parrafo, pageW - 50);
+          lineas.forEach(l => {
             if (y > 275) { doc.addPage(); y = 20; }
-            const esPar = i % 2 === 0;
-            const xCol = esPar ? 26 : 26 + colW;
-            doc.text(`• ${n}`, xCol, y);
-            if (!esPar || i === nombres.length - 1) y += 4.5;
+            doc.text(l, 26, y); y += 4;
           });
         }
       }
