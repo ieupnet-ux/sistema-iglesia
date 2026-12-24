@@ -4806,7 +4806,7 @@ function ModuloSesionesOficiales() {
                   <tr style={{ background: "var(--surface-2)", borderBottom: "0.5px solid var(--border)" }}>
                     <th style={{ padding: "10px 14px", textAlign: "left", fontWeight: 500, color: "var(--text-secondary)" }}>Fecha</th>
                     <th style={{ padding: "10px 14px", textAlign: "left", fontWeight: 500, color: "var(--text-secondary)" }}>Título</th>
-                    <th style={{ padding: "10px 14px", textAlign: "left", fontWeight: 500, color: "var(--text-secondary)" }}>Templo</th>
+                    <th style={{ padding: "10px 14px", textAlign: "left", fontWeight: 500, color: "var(--text-secondary)" }}>Lugar</th>
                     <th style={{ padding: "10px 14px", textAlign: "left", fontWeight: 500, color: "var(--text-secondary)" }}>Moderador</th>
                     <th style={{ padding: "10px 14px", textAlign: "center", fontWeight: 500, color: "var(--text-secondary)" }}>Estado</th>
                     <th style={{ padding: "10px 14px" }}></th>
@@ -4817,7 +4817,7 @@ function ModuloSesionesOficiales() {
                     <tr key={s.id} style={{ borderBottom: "0.5px solid var(--border)" }}>
                       <td style={{ padding: "10px 14px" }}>{fmtDate(s.fecha)}</td>
                       <td style={{ padding: "10px 14px", fontWeight: 500 }}>{s.titulo}</td>
-                      <td style={{ padding: "10px 14px", color: "var(--text-secondary)" }}>{s.templos?.nombre || "—"}</td>
+                      <td style={{ padding: "10px 14px", color: "var(--text-secondary)" }}>{s.lugar || "—"}</td>
                       <td style={{ padding: "10px 14px", color: "var(--text-secondary)" }}>{s.moderador || "—"}</td>
                       <td style={{ padding: "10px 14px", textAlign: "center" }}>
                         <Badge label={s.estado === "abierta" ? "En curso" : "Cerrada"} role={s.estado === "abierta" ? "success" : "accent"} />
@@ -4846,7 +4846,6 @@ function NuevaSesion({ templos, onCancel, onCreated }) {
   const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10));
   const [lugar, setLugar] = useState("");
   const [moderador, setModerador] = useState("");
-  const [templo, setTemplo] = useState("");
   const [guardando, setGuardando] = useState(false);
 
   const crear = async () => {
@@ -4857,7 +4856,7 @@ function NuevaSesion({ templos, onCancel, onCreated }) {
         titulo: titulo.trim(),
         fecha,
         lugar: lugar.trim() || null,
-        templo_id: templo || null,
+        templo_id: null,
         moderador: moderador.trim() || null,
         estado: "abierta",
         created_by: sb.userId,
@@ -4879,12 +4878,8 @@ function NuevaSesion({ templos, onCancel, onCreated }) {
       <div style={{ background: "var(--surface-1)", borderRadius: 12, border: "0.5px solid var(--border)", padding: 20, maxWidth: 600 }}>
         <Inp label="Título de la sesión *" value={titulo} onChange={e => setTitulo(e.target.value)} placeholder="Ej: Reunión de Consejo de Oficiales" />
         <Inp label="Fecha *" type="date" value={fecha} onChange={e => setFecha(e.target.value)} />
-        <Inp label="Lugar" value={lugar} onChange={e => setLugar(e.target.value)} placeholder="Ej: Templo central" />
+        <Inp label="Lugar" value={lugar} onChange={e => setLugar(e.target.value)} placeholder="Ej: Templo Central, Cipolletti" />
         <Inp label="Moderador / Presidente" value={moderador} onChange={e => setModerador(e.target.value)} placeholder="Nombre de quien preside" />
-        <Sel label="Templo (opcional)" value={templo} onChange={e => setTemplo(e.target.value)}>
-          <option value="">— Sin templo asociado —</option>
-          {templos.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
-        </Sel>
         <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
           <Btn variant="primary" icon="check" onClick={crear} loading={guardando}>Crear y abrir</Btn>
           <Btn variant="ghost" onClick={onCancel}>Cancelar</Btn>
@@ -5219,7 +5214,6 @@ function DetalleSesion({ sesion, onBack }) {
     doc.text(`Título: ${sesionData.titulo}`, 20, y); y += 6;
     doc.text(`Fecha: ${fmtDate(sesionData.fecha)}`, 20, y); y += 6;
     if (sesionData.lugar) { doc.text(`Lugar: ${sesionData.lugar}`, 20, y); y += 6; }
-    if (sesionData.templos?.nombre) { doc.text(`Templo: ${sesionData.templos.nombre}`, 20, y); y += 6; }
     if (sesionData.moderador) { doc.text(`Moderador: ${sesionData.moderador}`, 20, y); y += 6; }
     y += 4;
 
@@ -5629,12 +5623,8 @@ function DetalleSesion({ sesion, onBack }) {
         <Modal title="Editar datos de la sesión" onClose={() => setEditando(false)}>
           <Inp label="Título *" value={editDatos.titulo} onChange={e => setEditDatos(p => ({ ...p, titulo: e.target.value }))} placeholder="Ej: Reunión de Consejo" />
           <Inp label="Fecha" type="date" value={editDatos.fecha} onChange={e => setEditDatos(p => ({ ...p, fecha: e.target.value }))} />
-          <Inp label="Lugar" value={editDatos.lugar} onChange={e => setEditDatos(p => ({ ...p, lugar: e.target.value }))} placeholder="Ej: Templo central" />
+          <Inp label="Lugar" value={editDatos.lugar} onChange={e => setEditDatos(p => ({ ...p, lugar: e.target.value }))} placeholder="Ej: Templo Central, Cipolletti" />
           <Inp label="Moderador / Presidente" value={editDatos.moderador} onChange={e => setEditDatos(p => ({ ...p, moderador: e.target.value }))} placeholder="Nombre de quien preside" />
-          <Sel label="Templo (opcional)" value={editDatos.templo_id} onChange={e => setEditDatos(p => ({ ...p, templo_id: e.target.value }))}>
-            <option value="">— Sin templo asociado —</option>
-            {templosList.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
-          </Sel>
           <div style={{ display: "flex", gap: 8, marginTop: 16, justifyContent: "flex-end" }}>
             <Btn variant="ghost" onClick={() => setEditando(false)}>Cancelar</Btn>
             <Btn variant="primary" icon="check" onClick={guardarEdit}>Guardar cambios</Btn>
