@@ -5651,6 +5651,7 @@ function DetalleSesion({ sesion, onBack }) {
 
 function TemaCard({ tema, asistentes, votos, esCerrada, onReload }) {
   const { toast } = useApp();
+  const isMobile = useIsMobile();
   const [guardandoId, setGuardandoId] = useState(null);
   const temaCerrado = tema.estado === "cerrado";
 
@@ -5741,9 +5742,9 @@ function TemaCard({ tema, asistentes, votos, esCerrada, onReload }) {
     <div style={{ background: "var(--surface-1)", border: "0.5px solid var(--border)", borderRadius: 12, overflow: "hidden" }}>
       {/* Header del tema */}
       <div style={{ padding: "14px 16px", borderBottom: "0.5px solid var(--border)", background: "var(--surface-2)" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, flexWrap: "wrap", flexDirection: isMobile ? "column" : "row" }}>
+          <div style={{ flex: 1, minWidth: 0, width: isMobile ? "100%" : "auto" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4, flexWrap: "wrap" }}>
               <span style={{ background: "var(--bg-pro)", color: "var(--text-pro)", fontSize: 11, fontWeight: 600, padding: "2px 8px", borderRadius: 10 }}>TEMA {tema.numero}</span>
               {temaCerrado && tema.resolucion && <Badge label={RES_LABEL[tema.resolucion]} role={RES_ROLE[tema.resolucion]} />}
               {!temaCerrado && <Badge label="Votación abierta" role="success" />}
@@ -5751,12 +5752,23 @@ function TemaCard({ tema, asistentes, votos, esCerrada, onReload }) {
             <div style={{ fontSize: 15, fontWeight: 500 }}>{tema.titulo}</div>
             {tema.descripcion && <div style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 4 }}>{tema.descripcion}</div>}
           </div>
-          <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-            {!esCerrada && !temaCerrado && <Btn small variant="success" icon="check" onClick={cerrarVotacion}>Cerrar votación</Btn>}
-            {!esCerrada && temaCerrado && <Btn small variant="secondary" icon="refresh" onClick={recalcular} title="Recontar votos actuales">Recalcular</Btn>}
-            {!esCerrada && temaCerrado && <Btn small variant="warning" icon="lock-open" onClick={reabrirVotacion}>Reabrir</Btn>}
-            {!esCerrada && <Btn small variant="ghost" icon="trash" onClick={eliminarTema}></Btn>}
-          </div>
+          {/* Botones: en mobile van en su propia fila abajo, en desktop a la derecha */}
+          {!esCerrada && (
+            <div style={{
+              display: "flex",
+              gap: 6,
+              flexShrink: 0,
+              flexWrap: "wrap",
+              width: isMobile ? "100%" : "auto",
+              justifyContent: isMobile ? "flex-start" : "flex-end",
+              marginTop: isMobile ? 6 : 0,
+            }}>
+              {!temaCerrado && <Btn small variant="success" icon="check" onClick={cerrarVotacion}>Cerrar votación</Btn>}
+              {temaCerrado && <Btn small variant="secondary" icon="refresh" onClick={recalcular} title="Recontar votos actuales">Recalcular</Btn>}
+              {temaCerrado && <Btn small variant="warning" icon="lock-open" onClick={reabrirVotacion}>Reabrir</Btn>}
+              <Btn small variant="ghost" icon="trash" onClick={eliminarTema} title="Eliminar tema"></Btn>
+            </div>
+          )}
         </div>
         {/* Contador en vivo */}
         <div style={{ display: "flex", gap: 10, marginTop: 10, fontSize: 12, flexWrap: "wrap" }}>
