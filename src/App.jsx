@@ -4903,6 +4903,11 @@ function DetalleSesion({ sesion, onBack }) {
   const [loading, setLoading] = useState(true);
   const [mostrarPINs, setMostrarPINs] = useState(false);
   const [mostrarQR, setMostrarQR] = useState(false);
+  const [intentosFallidos, setIntentosFallidos] = useState([]); // [{id, pin_intentado, fecha_intento, user_agent}]
+  const [intentosVistos, setIntentosVistos] = useState(() => {
+    try { return parseInt(localStorage.getItem(`intentos_vistos_${sesion.id}`) || "0", 10); } catch { return 0; }
+  });
+  const [verIntentos, setVerIntentos] = useState(false);
   // Filtro: qué grupos/cargos participan en esta sesión (array de IDs)
   const [gruposElegibles, setGruposElegibles] = useState([]);
   const [cargosElegibles, setCargosElegibles] = useState([]);
@@ -5016,11 +5021,52 @@ function DetalleSesion({ sesion, onBack }) {
       } else {
         setVotosPorTema({});
       }
+
+      // Cargar intentos fallidos (no bloqueante si falla porque puede no existir aún la tabla)
+      try {
+        const ifx = await sb.query("sesion_intentos_fallidos", `?sesion_id=eq.${sesion.id}&order=fecha_intento.desc&limit=50`);
+        setIntentosFallidos(ifx || []);
+      } catch {
+        setIntentosFallidos([]);
+      }
     } catch (e) { toast("Error cargando sesión: " + e.message, "error"); }
     setLoading(false);
   };
 
+  // Polling de intentos fallidos cada 10 segundos (independiente del cargar completo)
+  const refrescarIntentos = async () => {
+    try {
+      const ifx = await sb.query("sesion_intentos_fallidos", `?sesion_id=eq.${sesion.id}&order=fecha_intento.desc&limit=50`);
+      setIntentosFallidos(ifx || []);
+    } catch {}
+  };
+
   useEffect(() => { cargar(); /* eslint-disable-next-line */ }, [sesion.id, JSON.stringify(gruposSeleccionados), JSON.stringify(cargosSeleccionados)]);
+
+  useEffect(() => {
+    if (sesionData.estado === "cerrada") return;
+    const id = setInterval(refrescarIntentos, 10000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line
+  }, [sesion.id, sesionData.estado]);
+
+  const marcarIntentosComoVistos = () => {
+    setIntentosVistos(intentosFallidos.length);
+    try { localStorage.setItem(`intentos_vistos_${sesion.id}`, String(intentosFallidos.length)); } catch {}
+  };
+
+  const limpiarIntentos = async () => {
+    if (!window.confirm(`¿Borrar los ${intentosFallidos.length} intentos fallidos registrados?`)) return;
+    try {
+      for (const it of intentosFallidos) {
+        await sb.delete("sesion_intentos_fallidos", it.id);
+      }
+      setIntentosFallidos([]);
+      setIntentosVistos(0);
+      try { localStorage.setItem(`intentos_vistos_${sesion.id}`, "0"); } catch {}
+      toast("Intentos fallidos borrados", "success");
+    } catch (e) { toast("Error: " + e.message, "error"); }
+  };
 
   const toggleGrupo = (id) => {
     setGruposSeleccionados(prev => {
@@ -5378,6 +5424,71 @@ function DetalleSesion({ sesion, onBack }) {
         {sesionData.moderador && <span>· <i className="ti ti-user" /> {sesionData.moderador}</span>}
         <Badge label={esCerrada ? "Cerrada" : "En curso"} role={esCerrada ? "accent" : "success"} />
       </div>
+
+      {/* Alerta de intentos fallidos (visible en TODAS las pestañas) */}
+      {intentosFallidos.length > 0 && !esCerrada && (
+        <div style={{
+          background: intentosFallidos.length > intentosVistos ? "var(--bg-danger)" : "var(--bg-warning)",
+          border: `1px solid ${intentosFallidos.length > intentosVistos ? "var(--border-danger)" : "var(--border-warning)"}`,
+          borderRadius: 10, padding: "12px 14px", marginBottom: 14,
+          display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, flexWrap: "wrap",
+        }}>
+          <div style={{ flex: 1, minWidth: 200 }}>
+            <div style={{ fontSize: 14, fontWeight: 600, color: intentosFallidos.length > intentosVistos ? "var(--text-danger)" : "var(--text-warning)", marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
+              <i className="ti ti-shield-exclamation" />
+              ⚠️ {intentosFallidos.length} {intentosFallidos.length === 1 ? "intento" : "intentos"} de votación fallidos
+              {intentosFallidos.length > intentosVistos && (
+                <span style={{ background: "var(--text-danger)", color: "white", fontSize: 10, padding: "2px 6px", borderRadius: 10, marginLeft: 4 }}>
+                  {intentosFallidos.length - intentosVistos} nuevo{intentosFallidos.length - intentosVistos === 1 ? "" : "s"}
+                </span>
+              )}
+            </div>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+              Alguien intentó votar con un PIN incorrecto. Revisá los intentos abajo.
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <Btn small variant="secondary" icon={verIntentos ? "chevron-up" : "chevron-down"} onClick={() => { setVerIntentos(v => !v); if (!verIntentos) marcarIntentosComoVistos(); }}>
+              {verIntentos ? "Ocultar" : "Ver intentos"}
+            </Btn>
+            <Btn small variant="ghost" icon="trash" onClick={limpiarIntentos} title="Borrar intentos">Limpiar</Btn>
+          </div>
+        </div>
+      )}
+
+      {verIntentos && intentosFallidos.length > 0 && (
+        <div style={{ background: "var(--surface-1)", border: "0.5px solid var(--border)", borderRadius: 10, padding: 12, marginBottom: 14, maxHeight: 280, overflowY: "auto" }}>
+          <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse" }}>
+            <thead>
+              <tr style={{ borderBottom: "0.5px solid var(--border)" }}>
+                <th style={{ textAlign: "left", padding: "4px 8px", fontWeight: 500, color: "var(--text-muted)" }}>Hora</th>
+                <th style={{ textAlign: "left", padding: "4px 8px", fontWeight: 500, color: "var(--text-muted)" }}>PIN intentado</th>
+                <th style={{ textAlign: "left", padding: "4px 8px", fontWeight: 500, color: "var(--text-muted)" }}>Dispositivo</th>
+              </tr>
+            </thead>
+            <tbody>
+              {intentosFallidos.map(it => {
+                const hora = new Date(it.fecha_intento).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "medium" });
+                let dispositivo = "Desconocido";
+                if (it.user_agent) {
+                  if (/iPhone|iPad/i.test(it.user_agent)) dispositivo = "📱 iPhone/iPad";
+                  else if (/Android/i.test(it.user_agent)) dispositivo = "📱 Android";
+                  else if (/Windows/i.test(it.user_agent)) dispositivo = "💻 Windows";
+                  else if (/Mac/i.test(it.user_agent)) dispositivo = "💻 Mac";
+                  else dispositivo = "🌐 Navegador";
+                }
+                return (
+                  <tr key={it.id} style={{ borderBottom: "0.5px solid var(--border)" }}>
+                    <td style={{ padding: "6px 8px" }}>{hora}</td>
+                    <td style={{ padding: "6px 8px", fontFamily: "monospace", color: "var(--text-danger)", fontWeight: 600 }}>{it.pin_intentado}</td>
+                    <td style={{ padding: "6px 8px", color: "var(--text-muted)" }}>{dispositivo}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {/* Tabs */}
       <div style={{ display: "flex", gap: 4, marginBottom: 16, borderBottom: "0.5px solid var(--border)" }}>
@@ -5949,9 +6060,53 @@ function VotacionPublica({ sesionId }) {
   const ingresarPIN = async () => {
     setPinError("");
     if (!pin || pin.length < 3) { setPinError("Ingresa tu PIN"); return; }
+
+    // Bloqueo por intentos fallidos desde este navegador
+    const keyBloqueo = `votar_bloqueo_${sesionId}`;
+    try {
+      const bloqueo = JSON.parse(localStorage.getItem(keyBloqueo) || "null");
+      if (bloqueo && bloqueo.hasta > Date.now()) {
+        const segs = Math.ceil((bloqueo.hasta - Date.now()) / 1000);
+        setPinError(`Demasiados intentos fallidos. Esperá ${segs}s y volvé a intentar.`);
+        return;
+      }
+    } catch {}
+
     try {
       const ax = await sb.query("sesion_asistentes", `?sesion_id=eq.${sesionId}&pin=eq.${pin}&select=*,miembros(id,nombres,apellidos)`);
-      if (!ax || ax.length === 0) { setPinError("PIN incorrecto"); return; }
+      if (!ax || ax.length === 0) {
+        // Registrar intento fallido en la BD para que el moderador lo vea
+        try {
+          await sb.insert("sesion_intentos_fallidos", {
+            sesion_id: sesionId,
+            pin_intentado: pin,
+            user_agent: navigator.userAgent.substring(0, 200),
+          });
+        } catch {}
+
+        // Contar intentos fallidos locales y bloquear tras 5 intentos
+        const keyIntentos = `votar_intentos_${sesionId}`;
+        let intentos = 0;
+        try { intentos = parseInt(localStorage.getItem(keyIntentos) || "0", 10); } catch {}
+        intentos++;
+        localStorage.setItem(keyIntentos, String(intentos));
+
+        if (intentos >= 5) {
+          // Bloqueo por 60 segundos
+          const hasta = Date.now() + 60_000;
+          localStorage.setItem(keyBloqueo, JSON.stringify({ hasta }));
+          localStorage.setItem(keyIntentos, "0");
+          setPinError("Demasiados intentos fallidos. Bloqueado por 60 segundos.");
+        } else {
+          setPinError(`PIN incorrecto (${intentos}/5 intentos). Los intentos quedan registrados.`);
+        }
+        return;
+      }
+      // Login OK: limpiar contadores
+      try {
+        localStorage.removeItem(`votar_intentos_${sesionId}`);
+        localStorage.removeItem(`votar_bloqueo_${sesionId}`);
+      } catch {}
       setAsistente(ax[0]);
     } catch (e) { setPinError("Error: " + e.message); }
   };
