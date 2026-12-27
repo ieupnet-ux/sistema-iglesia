@@ -4902,6 +4902,7 @@ function DetalleSesion({ sesion, onBack }) {
   const [votosPorTema, setVotosPorTema] = useState({}); // {tema_id: [votos]}
   const [loading, setLoading] = useState(true);
   const [mostrarPINs, setMostrarPINs] = useState(false);
+  const [mostrarQR, setMostrarQR] = useState(false);
   // Filtro: qué grupos/cargos participan en esta sesión (array de IDs)
   const [gruposElegibles, setGruposElegibles] = useState([]);
   const [cargosElegibles, setCargosElegibles] = useState([]);
@@ -5493,6 +5494,9 @@ function DetalleSesion({ sesion, onBack }) {
             <Btn variant="secondary" icon={mostrarPINs ? "eye-off" : "eye"} small onClick={() => setMostrarPINs(v => !v)}>
               {mostrarPINs ? "Ocultar PINs" : "Mostrar PINs"}
             </Btn>
+            <Btn variant="pro" icon="qrcode" small onClick={() => setMostrarQR(true)} style={{ background: "var(--bg-pro)", color: "var(--text-pro)", border: "0.5px solid var(--border-pro)" }}>
+              Mostrar QR
+            </Btn>
             <span style={{ marginLeft: "auto", fontSize: 13, color: "var(--text-muted)" }}>
               {asistentes.length} de {miembrosOficiales.length} miembros elegibles
             </span>
@@ -5645,6 +5649,75 @@ function DetalleSesion({ sesion, onBack }) {
           </div>
         </Modal>
       )}
+
+      {/* MODAL: código QR para votación */}
+      {mostrarQR && (
+        <QRVotacionModal url={urlVotacion} titulo={sesionData.titulo} onClose={() => setMostrarQR(false)} />
+      )}
+    </div>
+  );
+}
+
+// Modal con QR grande para proyectar/compartir
+function QRVotacionModal({ url, titulo, onClose }) {
+  // API pública de QR (goqr.me) — genera una imagen PNG a partir del URL
+  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=400x400&margin=15&data=${encodeURIComponent(url)}`;
+  const { toast } = useApp();
+
+  const copiar = () => {
+    navigator.clipboard.writeText(url);
+    toast("Link copiado al portapapeles", "success");
+  };
+
+  const compartir = async () => {
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: `Votación: ${titulo}`, text: "Escanea el QR o abrí este link para votar", url });
+      } catch {}
+    } else {
+      copiar();
+    }
+  };
+
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 2000, background: "rgba(0,0,0,0.85)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }} onClick={onClose}>
+      <div style={{ background: "white", borderRadius: 16, padding: 24, maxWidth: 480, width: "100%", textAlign: "center", position: "relative" }} onClick={e => e.stopPropagation()}>
+        <button onClick={onClose} style={{ position: "absolute", top: 10, right: 14, background: "none", border: "none", cursor: "pointer", fontSize: 28, color: "#888", lineHeight: 1 }}>×</button>
+
+        <div style={{ fontSize: 13, color: "#666", marginBottom: 4, textTransform: "uppercase", letterSpacing: 1, fontWeight: 600 }}>Votación</div>
+        <h2 style={{ margin: "0 0 16px", fontSize: 20, color: "#111", fontWeight: 600 }}>{titulo}</h2>
+
+        <div style={{ background: "#fff", padding: 10, border: "1px solid #e5e5e5", borderRadius: 12, display: "inline-block" }}>
+          <img
+            src={qrUrl}
+            alt="Código QR para votar"
+            style={{ width: "100%", maxWidth: 360, height: "auto", display: "block" }}
+          />
+        </div>
+
+        <div style={{ fontSize: 15, color: "#333", marginTop: 14, fontWeight: 500 }}>
+          📱 Escaneá con la cámara del celular
+        </div>
+        <div style={{ fontSize: 12, color: "#777", marginTop: 4 }}>
+          Después ingresá tu PIN de 4 dígitos para votar
+        </div>
+
+        <div style={{ background: "#f5f5f5", padding: "8px 12px", borderRadius: 8, marginTop: 14, wordBreak: "break-all", fontSize: 11, color: "#555", fontFamily: "monospace" }}>
+          {url}
+        </div>
+
+        <div style={{ display: "flex", gap: 8, marginTop: 14, justifyContent: "center", flexWrap: "wrap" }}>
+          <button onClick={copiar} style={{ background: "#178CC7", color: "white", border: "none", borderRadius: 8, padding: "10px 16px", fontSize: 13, cursor: "pointer", fontWeight: 500, display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <i className="ti ti-copy" /> Copiar link
+          </button>
+          <button onClick={compartir} style={{ background: "#17A57A", color: "white", border: "none", borderRadius: 8, padding: "10px 16px", fontSize: 13, cursor: "pointer", fontWeight: 500, display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <i className="ti ti-share" /> Compartir
+          </button>
+          <a href={qrUrl} download="qr-votacion.png" style={{ background: "#555", color: "white", border: "none", borderRadius: 8, padding: "10px 16px", fontSize: 13, cursor: "pointer", fontWeight: 500, textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <i className="ti ti-download" /> Descargar QR
+          </a>
+        </div>
+      </div>
     </div>
   );
 }
