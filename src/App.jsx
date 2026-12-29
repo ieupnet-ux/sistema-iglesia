@@ -6296,6 +6296,27 @@ function ModuloVisitas() {
 
   const TIPO_LABEL = { recomendacion: "Recomendación", traslado: "Traslado", visita_temporal: "Visita temporal" };
 
+  // ── Eliminar entrante / saliente ───────────────────────────
+  const eliminarEntrante = async (v) => {
+    const nombre = `${v.apellidos}, ${v.nombres}`;
+    if (!window.confirm(`¿Eliminar la visita entrante de "${nombre}"?\n\nEsta acción NO se puede deshacer.`)) return;
+    try {
+      await sb.delete("visitas_entrantes", v.id);
+      toast("Visita eliminada", "ok");
+      cargar();
+    } catch (e) { toast("Error: " + e.message, "error"); }
+  };
+
+  const eliminarSaliente = async (v) => {
+    const nombre = v.miembros ? `${v.miembros.apellidos}, ${v.miembros.nombres}` : `${v.apellidos || ""}, ${v.nombres || ""}`;
+    if (!window.confirm(`¿Eliminar la carta emitida para "${nombre}"?\n\nDestino: ${v.iglesia_destino}\n\nEsta acción NO se puede deshacer.`)) return;
+    try {
+      await sb.delete("visitas_salientes", v.id);
+      toast("Carta eliminada", "ok");
+      cargar();
+    } catch (e) { toast("Error: " + e.message, "error"); }
+  };
+
   // ── Generador de PDF ────────────────────────────────────────
   const generarPDF = async (tipo, datos) => {
     try {
@@ -6518,10 +6539,11 @@ function ModuloVisitas() {
                           {v.observaciones && <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 6, fontStyle: "italic" }}>{v.observaciones}</div>}
                         </div>
                         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                          <Btn small icon="edit" onClick={() => setModal({ tipo: "editar_entrante", data: v })} />
+                          <Btn small icon="edit" onClick={() => setModal({ tipo: "editar_entrante", data: v })} title="Editar" />
                           <Btn small icon="file-type-pdf" variant="warning" onClick={() => setModal({ tipo: "acuse_pdf", data: v })}>
                             {isMobile ? "" : "Acuse PDF"}
                           </Btn>
+                          <Btn small icon="trash" variant="danger" onClick={() => eliminarEntrante(v)} title="Eliminar" />
                         </div>
                       </div>
                     </div>
@@ -6560,10 +6582,12 @@ function ModuloVisitas() {
                           </div>
                           {v.motivo && <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 6 }}>{v.motivo}</div>}
                         </div>
-                        <div style={{ display: "flex", gap: 6 }}>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          <Btn small icon="edit" onClick={() => setModal({ tipo: "editar_saliente", data: v })} title="Editar" />
                           <Btn small icon="file-type-pdf" variant="accent" onClick={() => setModal({ tipo: "recomendacion_pdf", data: v })}>
                             {isMobile ? "" : "Ver PDF"}
                           </Btn>
+                          <Btn small icon="trash" variant="danger" onClick={() => eliminarSaliente(v)} title="Eliminar" />
                         </div>
                       </div>
                     </div>
@@ -6609,6 +6633,7 @@ function ModalVisita({ modal, miembros, usuario, onClose, onSaved, onGenerarPDF 
     nueva_entrante: "Registrar visita entrante",
     editar_entrante: "Editar visita entrante",
     nueva_saliente: "Emitir carta de recomendación",
+    editar_saliente: "Editar carta emitida",
     acuse_pdf: "Generar acuse de recibo",
     recomendacion_pdf: "Generar carta de recomendación",
   };
@@ -6649,7 +6674,7 @@ function ModalVisita({ modal, miembros, usuario, onClose, onSaved, onGenerarPDF 
     setSaving(true);
     try {
       const miembroSel = form.miembro_id ? miembros.find(m => m.id === form.miembro_id) : null;
-      await sb.insert("visitas_salientes", {
+      const payload = {
         miembro_id: form.miembro_id || null,
         nombres: miembroSel ? miembroSel.nombres : form.nombres,
         apellidos: miembroSel ? miembroSel.apellidos : form.apellidos,
@@ -6662,9 +6687,14 @@ function ModalVisita({ modal, miembros, usuario, onClose, onSaved, onGenerarPDF 
         motivo: form.motivo || null,
         tipo: form.tipo || "recomendacion",
         observaciones: form.observaciones || null,
-        emitido_por: usuario?.id,
-      });
-      toast("Carta registrada ✓", "ok");
+      };
+      if (modal.tipo === "editar_saliente" && modal.data?.id) {
+        await sb.update("visitas_salientes", modal.data.id, { ...payload, updated_at: new Date().toISOString() });
+        toast("Carta actualizada ✓", "ok");
+      } else {
+        await sb.insert("visitas_salientes", { ...payload, emitido_por: usuario?.id });
+        toast("Carta registrada ✓", "ok");
+      }
       onSaved();
     } catch (e) { toast(e.message, "error"); }
     finally { setSaving(false); }
@@ -6740,7 +6770,7 @@ function ModalVisita({ modal, miembros, usuario, onClose, onSaved, onGenerarPDF 
       )}
 
       {/* NUEVA SALIENTE */}
-      {modal.tipo === "nueva_saliente" && (
+      {(modal.tipo === "nueva_saliente" || modal.tipo === "editar_saliente") && (
         <div>
           <div style={{ fontSize: 13, fontWeight: 500, color: "var(--text-secondary)", marginBottom: 12 }}>Miembro que viaja</div>
           <Sel label="Seleccionar miembro (o completar manualmente abajo)" value={form.miembro_id || ""} onChange={e => set("miembro_id", e.target.value)}>
@@ -6779,7 +6809,9 @@ function ModalVisita({ modal, miembros, usuario, onClose, onSaved, onGenerarPDF 
           </div>
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
             <Btn onClick={onClose}>Cancelar</Btn>
-            <Btn variant="primary" icon="send" loading={saving} onClick={handleSaveSaliente}>Registrar carta</Btn>
+            <Btn variant="primary" icon={modal.tipo === "editar_saliente" ? "check" : "send"} loading={saving} onClick={handleSaveSaliente}>
+              {modal.tipo === "editar_saliente" ? "Guardar cambios" : "Registrar carta"}
+            </Btn>
           </div>
         </div>
       )}
