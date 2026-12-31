@@ -3187,8 +3187,18 @@ function ModuloEstadisticasTareas() {
               { label: "Sin fecha", val: datos.sinFecha, icon: "calendar-off", role: "accent" },
               ...(datos.tiempoPromedio !== null ? [{ label: "Días prom. completar", val: `${datos.tiempoPromedio}d`, icon: "hourglass", role: "accent" }] : []),
               { label: "% Completadas", val: datos.total ? `${Math.round(datos.porEstado.completada / datos.total * 100)}%` : "0%", icon: "chart-pie", role: "success" },
+              // Tarjetas de reasignación
+              ...(filtroMiembro
+                ? [
+                    { label: "Tareas que le quitaron", val: datos.reasignCedidas?.[filtroMiembro] || 0, icon: "arrow-up-right", role: "warning", tooltip: "Tareas que tenía asignadas y se reasignaron a otro miembro" },
+                    { label: "Tareas que le pasaron", val: datos.reasignRecibidas?.[filtroMiembro] || 0, icon: "arrow-down-left", role: "pro", tooltip: "Tareas reasignadas desde otro miembro hacia él/ella" },
+                  ]
+                : (datos.reasignaciones?.length > 0
+                  ? [{ label: "Reasignaciones", val: datos.reasignaciones.length, icon: "arrows-exchange", role: "warning", tooltip: "Total de reasignaciones en el período" }]
+                  : [])
+              ),
             ].map(s => (
-              <div key={s.label} style={{ background: "var(--surface-1)", borderRadius: 10, padding: "12px 14px", borderTop: `2px solid var(--border-${s.role})` }}>
+              <div key={s.label} title={s.tooltip || ""} style={{ background: "var(--surface-1)", borderRadius: 10, padding: "12px 14px", borderTop: `2px solid var(--border-${s.role})` }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 6 }}>
                   <i className={`ti ti-${s.icon}`} style={{ fontSize: 14, color: `var(--text-${s.role})` }} />
                   <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{s.label}</span>
