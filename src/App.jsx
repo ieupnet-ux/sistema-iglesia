@@ -3076,17 +3076,34 @@ function ModuloEstadisticasTareas() {
       }
 
       // ── Historial de REASIGNACIONES del período ──
+      // Si hay filtro por miembro, mostrar reasignaciones donde participó COMO ANTERIOR o COMO NUEVO
+      // (porque si le quitaron la tarea, la tarea ya no aparece en su lista actual)
+      // Si no hay filtro por miembro, mostrar reasignaciones de todas las tareas filtradas
       let reasignaciones = [];
       try {
-        const idsTareas = tareas.map(t => t.id);
-        if (idsTareas.length > 0) {
+        const selectBase = `*,miembro_anterior:miembros!tarea_reasignaciones_miembro_anterior_id_fkey(id,nombres,apellidos),miembro_nuevo:miembros!tarea_reasignaciones_miembro_nuevo_id_fkey(id,nombres,apellidos),tareas(id,titulo),reasignado_por_u:usuarios_sistema(nombre)`;
+
+        if (filtroMiembro) {
+          // Filtro por miembro: todas las reasignaciones donde aparece (como anterior o nuevo)
           const rs = await sb.query(
             "tarea_reasignaciones",
-            `?tarea_id=in.(${idsTareas.join(",")})` +
-            `&select=*,miembro_anterior:miembros!tarea_reasignaciones_miembro_anterior_id_fkey(id,nombres,apellidos),miembro_nuevo:miembros!tarea_reasignaciones_miembro_nuevo_id_fkey(id,nombres,apellidos),tareas(id,titulo),reasignado_por_u:usuarios_sistema(nombre)` +
+            `?or=(miembro_anterior_id.eq.${filtroMiembro},miembro_nuevo_id.eq.${filtroMiembro})` +
+            `&select=${selectBase}` +
             `&order=created_at.desc`
           );
           reasignaciones = rs || [];
+        } else {
+          // Sin filtro por miembro: reasignaciones de las tareas del período
+          const idsTareas = tareas.map(t => t.id);
+          if (idsTareas.length > 0) {
+            const rs = await sb.query(
+              "tarea_reasignaciones",
+              `?tarea_id=in.(${idsTareas.join(",")})` +
+              `&select=${selectBase}` +
+              `&order=created_at.desc`
+            );
+            reasignaciones = rs || [];
+          }
         }
       } catch (e) {
         console.warn("No se pudieron cargar reasignaciones:", e.message);
