@@ -3012,8 +3012,9 @@ function ModuloEstadisticasTareas() {
           sb.query("cargos", "?activo=eq.true&select=id,nombre"),
         ]);
         const regex = /oficial|ayudante|anciano/i;
-        const gruposLider = (gruposRes || []).filter(g => regex.test(g.nombre));
-        const cargosLider = (cargosRes || []).filter(c => regex.test(c.nombre));
+        const excluir = /esposa|esposo|c[oó]nyuge/i; // excluir esposas/esposos
+        const gruposLider = (gruposRes || []).filter(g => regex.test(g.nombre) && !excluir.test(g.nombre));
+        const cargosLider = (cargosRes || []).filter(c => regex.test(c.nombre) && !excluir.test(c.nombre));
 
         const idsLideres = new Set();
         const etiquetasPorMiembro = {}; // miembro_id -> [nombres de grupo/cargo]
