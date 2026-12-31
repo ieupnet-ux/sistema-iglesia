@@ -3002,7 +3002,79 @@ function ModuloEstadisticasTareas() {
           }, 0) / completadas.length)
         : null;
 
-      setDatos({ tareas, porEstado, porPrioridad, pieEstado, piePrioridad, lineData, rankingAsignadas, rankingCompletadas, vencidas, sinFecha, tiempoPromedio, total: tareas.length });
+      // ── Ranking de LÍDERES (Oficial/Ayudante/Anciano) de MENOR a MAYOR ──
+      // Incluye a TODOS los líderes, incluso los que no tienen ninguna tarea
+      let rankingLideres = [];
+      try {
+        // Buscar grupos y cargos "oficial", "ayudante", "anciano"
+        const [gruposRes, cargosRes] = await Promise.all([
+          sb.query("grupos", "?activo=eq.true&select=id,nombre"),
+          sb.query("cargos", "?activo=eq.true&select=id,nombre"),
+        ]);
+        const regex = /oficial|ayudante|anciano/i;
+        const gruposLider = (gruposRes || []).filter(g => regex.test(g.nombre));
+        const cargosLider = (cargosRes || []).filter(c => regex.test(c.nombre));
+
+        const idsLideres = new Set();
+        const etiquetasPorMiembro = {}; // miembro_id -> [nombres de grupo/cargo]
+
+        if (gruposLider.length > 0) {
+          const rels = await sb.query("miembro_grupos", `?grupo_id=in.(${gruposLider.map(g => g.id).join(",")})&activo=eq.true&select=miembro_id,grupo_id`);
+          (rels || []).forEach(r => {
+            idsLideres.add(r.miembro_id);
+            const g = gruposLider.find(x => x.id === r.grupo_id);
+            if (g) {
+              etiquetasPorMiembro[r.miembro_id] = etiquetasPorMiembro[r.miembro_id] || [];
+              if (!etiquetasPorMiembro[r.miembro_id].includes(g.nombre)) etiquetasPorMiembro[r.miembro_id].push(g.nombre);
+            }
+          });
+        }
+        if (cargosLider.length > 0) {
+          const rels = await sb.query("miembro_cargos", `?cargo_id=in.(${cargosLider.map(c => c.id).join(",")})&activo=eq.true&select=miembro_id,cargo_id`);
+          (rels || []).forEach(r => {
+            idsLideres.add(r.miembro_id);
+            const c = cargosLider.find(x => x.id === r.cargo_id);
+            if (c) {
+              etiquetasPorMiembro[r.miembro_id] = etiquetasPorMiembro[r.miembro_id] || [];
+              if (!etiquetasPorMiembro[r.miembro_id].includes(c.nombre)) etiquetasPorMiembro[r.miembro_id].push(c.nombre);
+            }
+          });
+        }
+
+        // Contar tareas realizadas por cada líder EN EL PERÍODO FILTRADO
+        // Usamos "realizadas" = completadas
+        const conteoPorLider = {};
+        idsLideres.forEach(id => { conteoPorLider[id] = { completadas: 0, totales: 0 }; });
+        tareas.forEach(t => {
+          if (idsLideres.has(t.miembro_id)) {
+            conteoPorLider[t.miembro_id].totales++;
+            if (t.estado === "completada") conteoPorLider[t.miembro_id].completadas++;
+          }
+        });
+
+        // Armar lista: incluir TODOS los líderes (incluso los que tienen 0)
+        const mapaMiembros = Object.fromEntries((miembrosFull || []).map(m => [m.id, m]));
+        rankingLideres = [...idsLideres]
+          .map(id => {
+            const m = mapaMiembros[id];
+            if (!m) return null;
+            return {
+              id,
+              nombre: `${m.apellidos}, ${m.nombres}`,
+              etiquetas: etiquetasPorMiembro[id] || [],
+              completadas: conteoPorLider[id]?.completadas || 0,
+              totales: conteoPorLider[id]?.totales || 0,
+            };
+          })
+          .filter(Boolean)
+          // Orden: menor a mayor por completadas, desempate por nombre
+          .sort((a, b) => a.completadas - b.completadas || a.nombre.localeCompare(b.nombre));
+      } catch (e) {
+        console.warn("No se pudo cargar ranking de líderes:", e.message);
+        rankingLideres = [];
+      }
+
+      setDatos({ tareas, porEstado, porPrioridad, pieEstado, piePrioridad, lineData, rankingAsignadas, rankingCompletadas, rankingLideres, vencidas, sinFecha, tiempoPromedio, total: tareas.length });
     } catch (e) { toast(e.message, "error"); }
     finally { setLoading(false); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3212,7 +3284,7 @@ function ModuloEstadisticasTareas() {
 
           {/* ── Bar chart por miembro (top 10 asignadas) ── */}
           {datos.rankingAsignadas.length > 0 && (
-            <div style={{ background: "var(--surface-2)", border: "0.5px solid var(--border)", borderRadius: 12, padding: 20 }}>
+            <div style={{ background: "var(--surface-2)", border: "0.5px solid var(--border)", borderRadius: 12, padding: 20, marginBottom: 20 }}>
               <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 16 }}>Tareas por miembro (top 10)</div>
               <ResponsiveContainer width="100%" height={isMobile ? 300 : 240}>
                 <BarChart data={datos.rankingAsignadas} layout="vertical" margin={{ left: isMobile ? 80 : 120 }}>
@@ -3226,6 +3298,70 @@ function ModuloEstadisticasTareas() {
                   <Bar dataKey="canceladas" name="Canceladas" stackId="a" fill="#EF4444" radius={[0,4,4,0]} />
                 </BarChart>
               </ResponsiveContainer>
+            </div>
+          )}
+
+          {/* ── Ranking de líderes (Oficial/Ayudante/Anciano) de MENOR a MAYOR ── */}
+          {datos.rankingLideres && datos.rankingLideres.length > 0 && (
+            <div style={{ background: "var(--surface-2)", border: "0.5px solid var(--border)", borderRadius: 12, padding: 20, marginBottom: 20 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, flexWrap: "wrap", gap: 8 }}>
+                <div style={{ fontSize: 14, fontWeight: 500 }}>
+                  <i className="ti ti-sort-ascending-numbers" style={{ marginRight: 6, color: "var(--text-warning)" }} />
+                  Líderes — tareas realizadas (menor a mayor)
+                </div>
+                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                  {datos.rankingLideres.length} líderes (Oficial · Ayudante · Anciano)
+                </div>
+              </div>
+              <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 14 }}>
+                Los primeros son los que menos tareas completaron en el período. Útil para equilibrar la carga de trabajo.
+              </div>
+
+              {/* Lista ordenada */}
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 500, overflowY: "auto", paddingRight: 4 }}>
+                {datos.rankingLideres.map((m, i) => {
+                  const esCero = m.completadas === 0;
+                  const maxCompletadas = Math.max(...datos.rankingLideres.map(x => x.completadas), 1);
+                  const pctBarra = maxCompletadas > 0 ? (m.completadas / maxCompletadas * 100) : 0;
+                  return (
+                    <div key={m.id} style={{
+                      display: "flex", alignItems: "center", gap: 10,
+                      padding: "8px 10px",
+                      background: esCero ? "var(--bg-danger)" : "var(--surface-1)",
+                      border: `0.5px solid ${esCero ? "var(--border-danger)" : "var(--border)"}`,
+                      borderRadius: 8,
+                    }}>
+                      <div style={{
+                        width: 26, height: 26, borderRadius: "50%",
+                        background: esCero ? "var(--text-danger)" : "var(--border-strong)",
+                        color: "white", display: "flex", alignItems: "center", justifyContent: "center",
+                        fontSize: 11, fontWeight: 600, flexShrink: 0,
+                      }}>{i + 1}</div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {m.nombre}
+                        </div>
+                        <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 3 }}>
+                          <div style={{ flex: 1, height: 4, borderRadius: 2, background: "var(--surface-2)", overflow: "hidden", minWidth: 60 }}>
+                            <div style={{ height: "100%", width: `${pctBarra}%`, background: esCero ? "var(--text-danger)" : "var(--text-success)", transition: "width 0.3s" }} />
+                          </div>
+                          <span style={{ fontSize: 10, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
+                            {m.etiquetas.join(" · ") || "—"}
+                          </span>
+                        </div>
+                      </div>
+                      <div style={{ textAlign: "right", flexShrink: 0, minWidth: 65 }}>
+                        <div style={{ fontSize: 18, fontWeight: 600, color: esCero ? "var(--text-danger)" : "var(--text-success)" }}>
+                          {m.completadas}
+                        </div>
+                        <div style={{ fontSize: 10, color: "var(--text-muted)" }}>
+                          de {m.totales} asign.
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -6689,7 +6825,7 @@ function ModalVisita({ modal, miembros, usuario, onClose, onSaved, onGenerarPDF 
         observaciones: form.observaciones || null,
       };
       if (modal.tipo === "editar_saliente" && modal.data?.id) {
-        await sb.update("visitas_salientes", modal.data.id, { ...payload, updated_at: new Date().toISOString() });
+        await sb.update("visitas_salientes", modal.data.id, payload);
         toast("Carta actualizada ✓", "ok");
       } else {
         await sb.insert("visitas_salientes", { ...payload, emitido_por: usuario?.id });
