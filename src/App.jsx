@@ -3075,7 +3075,33 @@ function ModuloEstadisticasTareas() {
         rankingLideres = [];
       }
 
-      setDatos({ tareas, porEstado, porPrioridad, pieEstado, piePrioridad, lineData, rankingAsignadas, rankingCompletadas, rankingLideres, vencidas, sinFecha, tiempoPromedio, total: tareas.length });
+      // ── Historial de REASIGNACIONES del período ──
+      let reasignaciones = [];
+      try {
+        const idsTareas = tareas.map(t => t.id);
+        if (idsTareas.length > 0) {
+          const rs = await sb.query(
+            "tarea_reasignaciones",
+            `?tarea_id=in.(${idsTareas.join(",")})` +
+            `&select=*,miembro_anterior:miembros!tarea_reasignaciones_miembro_anterior_id_fkey(id,nombres,apellidos),miembro_nuevo:miembros!tarea_reasignaciones_miembro_nuevo_id_fkey(id,nombres,apellidos),tareas(id,titulo),reasignado_por_u:usuarios_sistema(nombre)` +
+            `&order=created_at.desc`
+          );
+          reasignaciones = rs || [];
+        }
+      } catch (e) {
+        console.warn("No se pudieron cargar reasignaciones:", e.message);
+        reasignaciones = [];
+      }
+
+      // Contadores por miembro (cedidas = le quitaron; recibidas = le pasaron)
+      const reasignCedidas = {};
+      const reasignRecibidas = {};
+      reasignaciones.forEach(r => {
+        if (r.miembro_anterior_id) reasignCedidas[r.miembro_anterior_id] = (reasignCedidas[r.miembro_anterior_id] || 0) + 1;
+        if (r.miembro_nuevo_id) reasignRecibidas[r.miembro_nuevo_id] = (reasignRecibidas[r.miembro_nuevo_id] || 0) + 1;
+      });
+
+      setDatos({ tareas, porEstado, porPrioridad, pieEstado, piePrioridad, lineData, rankingAsignadas, rankingCompletadas, rankingLideres, vencidas, sinFecha, tiempoPromedio, reasignaciones, reasignCedidas, reasignRecibidas, total: tareas.length });
     } catch (e) { toast(e.message, "error"); }
     finally { setLoading(false); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3302,6 +3328,60 @@ function ModuloEstadisticasTareas() {
             </div>
           )}
 
+          {/* ── Historial de REASIGNACIONES ── */}
+          {datos.reasignaciones && datos.reasignaciones.length > 0 && (
+            <div style={{ background: "var(--surface-2)", border: "0.5px solid var(--border)", borderRadius: 12, padding: 20, marginBottom: 20 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, flexWrap: "wrap", gap: 8 }}>
+                <div style={{ fontSize: 14, fontWeight: 500 }}>
+                  <i className="ti ti-arrows-exchange" style={{ marginRight: 6, color: "var(--text-warning)" }} />
+                  Historial de reasignaciones
+                </div>
+                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                  {datos.reasignaciones.length} {datos.reasignaciones.length === 1 ? "reasignación" : "reasignaciones"} en el período
+                </div>
+              </div>
+              <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 14 }}>
+                Cada cambio de responsable de tarea queda registrado acá con fecha, quién la reasignó y el motivo.
+              </div>
+
+              <div style={{ overflowX: "auto", maxHeight: 400, overflowY: "auto" }}>
+                <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse" }}>
+                  <thead style={{ position: "sticky", top: 0, background: "var(--surface-2)" }}>
+                    <tr style={{ borderBottom: "0.5px solid var(--border)" }}>
+                      <th style={{ textAlign: "left", padding: "6px 8px", fontWeight: 500, color: "var(--text-muted)" }}>Fecha</th>
+                      <th style={{ textAlign: "left", padding: "6px 8px", fontWeight: 500, color: "var(--text-muted)" }}>Tarea</th>
+                      <th style={{ textAlign: "left", padding: "6px 8px", fontWeight: 500, color: "var(--text-muted)" }}>De</th>
+                      <th style={{ textAlign: "center", padding: "6px 8px", fontWeight: 500, color: "var(--text-muted)" }}>→</th>
+                      <th style={{ textAlign: "left", padding: "6px 8px", fontWeight: 500, color: "var(--text-muted)" }}>A</th>
+                      <th style={{ textAlign: "left", padding: "6px 8px", fontWeight: 500, color: "var(--text-muted)" }}>Motivo</th>
+                      <th style={{ textAlign: "left", padding: "6px 8px", fontWeight: 500, color: "var(--text-muted)" }}>Reasignado por</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {datos.reasignaciones.map(r => {
+                      const fecha = new Date(r.created_at).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" });
+                      const de = r.miembro_anterior ? `${r.miembro_anterior.apellidos}, ${r.miembro_anterior.nombres}` : "—";
+                      const a = r.miembro_nuevo ? `${r.miembro_nuevo.apellidos}, ${r.miembro_nuevo.nombres}` : "—";
+                      const titulo = r.tareas?.titulo || "(tarea eliminada)";
+                      const quien = r.reasignado_por_u?.nombre || "—";
+                      return (
+                        <tr key={r.id} style={{ borderBottom: "0.5px solid var(--border)" }}>
+                          <td style={{ padding: "6px 8px", whiteSpace: "nowrap", color: "var(--text-muted)" }}>{fecha}</td>
+                          <td style={{ padding: "6px 8px" }}>{titulo}</td>
+                          <td style={{ padding: "6px 8px", color: "var(--text-danger)" }}>{de}</td>
+                          <td style={{ padding: "6px 8px", textAlign: "center", color: "var(--text-muted)" }}>→</td>
+                          <td style={{ padding: "6px 8px", color: "var(--text-success)" }}>{a}</td>
+                          <td style={{ padding: "6px 8px", color: "var(--text-secondary)", fontStyle: r.motivo ? "normal" : "italic" }}>{r.motivo || "—"}</td>
+                          <td style={{ padding: "6px 8px", color: "var(--text-muted)" }}>{quien}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           {/* ── Ranking de líderes (Oficial/Ayudante/Anciano) de MENOR a MAYOR ── */}
           {datos.rankingLideres && datos.rankingLideres.length > 0 && (
             <div style={{ background: "var(--surface-2)", border: "0.5px solid var(--border)", borderRadius: 12, padding: 20, marginBottom: 20 }}>
@@ -3351,13 +3431,20 @@ function ModuloEstadisticasTareas() {
                           </span>
                         </div>
                       </div>
-                      <div style={{ textAlign: "right", flexShrink: 0, minWidth: 65 }}>
+                      <div style={{ textAlign: "right", flexShrink: 0, minWidth: 75 }}>
                         <div style={{ fontSize: 18, fontWeight: 600, color: esCero ? "var(--text-danger)" : "var(--text-success)" }}>
                           {m.completadas}
                         </div>
                         <div style={{ fontSize: 10, color: "var(--text-muted)" }}>
                           de {m.totales} asign.
                         </div>
+                        {((datos.reasignCedidas?.[m.id] || 0) > 0 || (datos.reasignRecibidas?.[m.id] || 0) > 0) && (
+                          <div style={{ fontSize: 9, color: "var(--text-warning)", marginTop: 2 }} title="Tareas que le quitaron / que le pasaron">
+                            {datos.reasignCedidas?.[m.id] > 0 && <span>↗ {datos.reasignCedidas[m.id]}</span>}
+                            {datos.reasignCedidas?.[m.id] > 0 && datos.reasignRecibidas?.[m.id] > 0 && " · "}
+                            {datos.reasignRecibidas?.[m.id] > 0 && <span>↙ {datos.reasignRecibidas[m.id]}</span>}
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
